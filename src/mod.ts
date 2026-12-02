@@ -14,16 +14,20 @@ import type { Context } from '@deepseek-ai/cordis'
 import { join } from 'node:path'
 import type { BarotraumaPluginConfig } from './config.js'
 import { requireOutputRoot } from './paths.js'
+import { buildVanillaPluginFiles } from './scripts.js'
 import {
   XML_HEADER,
   buildFilelist,
   buildLanguageFile,
   CONTENT_TAGS,
   LANGUAGES,
+  type FilelistDependency,
   type FilelistEntry,
 } from './xml.js'
 import {
+  asArray,
   asBoolean,
+  asRecord,
   asString,
   asStringArray,
   ensureDir,
@@ -219,7 +223,7 @@ function planSkeleton(input: {
   modName: string
   prefix: string
   features: readonly Feature[]
-  csharpStyle: 'legacy' | 'modern'
+  csharpStyle: 'vanilla' | 'legacy' | 'modern'
 }): { files: PlannedFile[]; directories: string[]; warnings: string[] } {
   const files: PlannedFile[] = []
   const directories: string[] = []
@@ -285,28 +289,43 @@ function planSkeleton(input: {
   }
 
   if (features.includes('csharp')) {
-    directories.push('CSharp/Shared', 'CSharp/Client', 'CSharp/Server')
     const className = `${prefix}Mod`
     const namespace = prefix
-    const modern = input.csharpStyle === 'modern'
-    files.push({
-      file: 'CSharp/RunConfig.xml',
-      kind: 'cs',
-      content: runConfigXml(),
-      tag: null,
-      note: 'C# 编译目标声明（硬编码文件名）',
-    })
-    files.push({
-      file: `CSharp/Shared/${className}.cs`,
-      kind: 'cs',
-      content: modern
-        ? csharpModernStub(namespace, className, modName)
-        : csharpLegacyStub(namespace, className, modName),
-      tag: CONTENT_TAGS.other,
-      note: modern ? 'C# 内存脚本（官方新写法，未实测）' : 'C# 内存脚本（ACsMod 旧写法，本机已验证可加载）',
-    })
-    if (modern) {
-      warnings.push('csharp：使用了 2026 重构后的 IAssemblyPlugin 新写法，本机无样本，LuaCs 1.0.109 下的兼容性需进游戏实测；如果加载失败请改用 csharpStyle="legacy"。')
+    if (input.csharpStyle === 'vanilla') {
+      directories.push(
+        'PluginSrc/SharedProject/SharedSource',
+        'PluginSrc/ClientProject/ClientSource',
+        'PluginSrc/ServerProject/ServerSource',
+      )
+      for (const pf of buildVanillaPluginFiles({ modName, assemblyBaseName: className, namespace, className })) {
+        files.push({
+          file: pf.file,
+          kind: pf.file === 'PluginInfo.xml' ? 'pluginInfo' : 'cs',
+          content: pf.content,
+          tag: pf.file === 'PluginInfo.xml' ? CONTENT_TAGS.pluginInfo : null,
+          note: pf.file === 'PluginInfo.xml' ? '1.15.30+ 原版原生插件程序集清单' : '1.15.30+ 原版原生插件 .NET 8 工程源码',
+        })
+      }
+      warnings.push('csharp：已生成原版 1.15.30+ IBarotraumaPlugin 骨架，需用 .NET 8 SDK 编译 PluginSrc 下的 csproj 产出 DLL。')
+    } else {
+      directories.push('CSharp/Shared', 'CSharp/Client', 'CSharp/Server')
+      const modern = input.csharpStyle === 'modern'
+      files.push({
+        file: 'CSharp/RunConfig.xml',
+        kind: 'cs',
+        content: runConfigXml(),
+        tag: null,
+        note: 'LuaCs C# 编译目标声明（硬编码文件名）',
+      })
+      files.push({
+        file: `CSharp/Shared/${className}.cs`,
+        kind: 'cs',
+        content: modern
+          ? csharpModernStub(namespace, className, modName)
+          : csharpLegacyStub(namespace, className, modName),
+        tag: CONTENT_TAGS.other,
+        note: modern ? 'LuaCs C# 内存脚本（IAssemblyPlugin）' : 'LuaCs C# 内存脚本（ACsMod 旧写法）',
+      })
     }
   }
 
@@ -442,7 +461,7 @@ export function registerModTools(ctx: Context, config: BarotraumaPluginConfig): 
 
       const modDirName = asString(args.name).trim()
       const modDir = resolveInside(context.outputRoot, modDirName)
-      const skeleton = planSkeleton({ modName: name, prefix, features, csharpStyle: 'legacy' })
+      const skeleton = planSkeleton({ modName: name, prefix, features, csharpStyle: 'vanilla' })
 
       const warnings = [...context.issues]
       if (prefixWarning !== '') warnings.push(prefixWarning)
@@ -553,7 +572,23 @@ export function registerModTools(ctx: Context, config: BarotraumaPluginConfig): 
       },
       identifierPrefix: { type: 'string', description: '标识符前缀（纯 ASCII，PascalCase），默认由 name 推导。' },
       modVersion: { type: 'string', description: 'modVersion 属性，默认 1.0.0。' },
-      csharpStyle: { type: 'string', enum: ['legacy', 'modern'], description: 'C# 骨架写法，默认 legacy（ACsMod，本机已验证）。' },
+      csharpStyle: { type: 'string', enum: ['vanilla', 'legacy', 'modern'], description: 'C# 骨架写法，默认 vanilla（1.15.30+ 原版原生 IBarotraumaPlugin）；legacy/modern 为 LuaCs 内存脚本。' },
+      dependencies: {
+        type: 'array',
+        description: '可选：1.15.30+ 前置依赖声明（写入 filelist.xml 的 <Dependency>）。',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            identifier: { type: 'string', required: true },
+            names: { type: 'string' },
+            ids: { type: 'string' },
+            steamAppIds: { type: 'string' },
+            isOptional: { type: 'boolean' },
+            order: { type: 'string', enum: ['None', 'Above', 'Below'] },
+          },
+        },
+      },
       overwrite: { type: 'boolean', description: '是否覆盖已存在文件，默认 false。' },
       outputRoot: { type: 'string', description: '输出根目录，默认 LocalMods。' },
       gameDir: { type: 'string', description: '游戏目录覆盖值。' },
@@ -609,7 +644,25 @@ export function registerModTools(ctx: Context, config: BarotraumaPluginConfig): 
       const name = requireString(args.name, 'name')
       const features = parseFeatures(args.features)
       const modVersion = asString(args.modVersion, '1.0.0').trim() || '1.0.0'
-      const csharpStyle = asString(args.csharpStyle, 'legacy') === 'modern' ? 'modern' : 'legacy'
+      const styleRaw = asString(args.csharpStyle, 'vanilla')
+      const csharpStyle: 'vanilla' | 'legacy' | 'modern' =
+        styleRaw === 'legacy' ? 'legacy' : styleRaw === 'modern' ? 'modern' : 'vanilla'
+      const dependencies: FilelistDependency[] = asArray(args.dependencies)
+        .map((raw) => asRecord(raw))
+        .map((rec): FilelistDependency | null => {
+          const id = asString(rec['identifier']).trim()
+          if (id === '') return null
+          const ord = asString(rec['order']).trim()
+          return {
+            identifier: id,
+            names: asString(rec['names']).trim() || undefined,
+            ids: asString(rec['ids']).trim() || undefined,
+            steamAppIds: asString(rec['steamAppIds']).trim() || undefined,
+            isOptional: rec['isOptional'] !== undefined ? asBoolean(rec['isOptional'], false) : undefined,
+            order: ord === 'Above' || ord === 'Below' || ord === 'None' ? ord : undefined,
+          }
+        })
+        .filter((d): d is FilelistDependency => d !== null)
       const overwrite = asBoolean(args.overwrite, false)
       const dryRun = asBoolean(args.dryRun, false)
       const { prefix, warning: prefixWarning } = derivePrefix(name, asString(args.identifierPrefix))
@@ -646,8 +699,9 @@ export function registerModTools(ctx: Context, config: BarotraumaPluginConfig): 
       const filelistContent = buildFilelist({
         name,
         modVersion,
-        gameVersion: context.gameVersion === '' ? '1.13.4.0' : context.gameVersion,
+        gameVersion: context.gameVersion === '' ? '1.15.34.1' : context.gameVersion,
         corePackage: false,
+        dependencies,
         entries: filelistEntries,
       })
 

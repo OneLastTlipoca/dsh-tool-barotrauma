@@ -30,6 +30,7 @@ import {
   entityNameKey,
 } from './xml.js'
 import {
+  xmlAttr,
   asBoolean,
   asNumber,
   asString,
@@ -982,6 +983,111 @@ ${iconLine}
         filelistAdded,
         localizationFile,
         localizationEntries,
+        dryRun,
+        xml,
+        warnings,
+      }
+    },
+  }))
+  // ── barotrauma_gen_item_extension ─────────────────────────────────────────
+  registerTool(ctx, defineTool({
+    name: 'barotrauma_gen_item_extension',
+    description:
+      '生成 1.15+ 非覆盖式物品组件扩展（<ItemExtensions><Extension ...></Extension></ItemExtensions>），' +
+      '在不覆盖原物或他人物品的前提下追加 ItemComponent（多个 mod 可安全叠加），并自动在 filelist.xml 登记 <ItemExtensions>。',
+    parameters: {
+      modDir: { type: 'string', required: true, description: 'mod 根目录。' },
+      identifier: { type: 'string', required: true, description: '扩展唯一标识符（建议加前缀避免冲突，如 _ext_glowingwrench）。' },
+      targetItems: { type: 'string', description: '逗号分隔的目标物品 identifier（与 targetTags 至少填一个），例如 "wrench,crowbar"。' },
+      targetTags: { type: 'string', description: '逗号分隔的目标物品 tags（与 targetItems 至少填一个），例如 "smallitem,tool"。' },
+      componentsXml: { type: 'string', description: '要追加的组件 XML 片段（直接放在 <Extension> 内，如 <LightComponent ... />）；不填则按 preset 生成。' },
+      preset: { type: 'string', enum: ['light', 'status_effect', 'custom'], description: '未给 componentsXml 时的预设模板，默认 light。' },
+      targetFile: { type: 'string', description: '目标 XML（相对 mod 根），默认取 filelist 里第一条 ItemExtensions 记录，否则 Items/ItemExtensions.xml。' },
+      dryRun: { type: 'boolean', description: '只生成不写盘，默认 false。' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean', required: true },
+          identifier: { type: 'string', required: true },
+          targetFile: { type: 'string', required: true },
+          appendOutcome: { type: 'string', required: true },
+          filelistAdded: { type: 'boolean', required: true },
+          dryRun: { type: 'boolean', required: true },
+          xml: { type: 'string', required: true },
+          warnings: { type: 'array', required: true, items: { type: 'string' } },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: [
+          `生成物品扩展 ${value.identifier} → ${value.targetFile}（${value.appendOutcome}）`,
+          `filelist 登记：${value.filelistAdded ? '新增 <ItemExtensions> 记录' : '已有记录'}`,
+          '',
+          value.xml,
+          ...value.warnings.map((w) => `⚠️ ${w}`),
+        ].join('\n'),
+      }],
+    },
+    timeoutMs: 60_000,
+    isConcurrencySafe: () => false,
+    async execute(args) {
+      const modDir = asString(args.modDir).trim()
+      if (modDir === '') throw new BarotraumaError('MISSING_ARGUMENT', '缺少必填参数 modDir')
+      const rawId = requireString(args.identifier, 'identifier').replace(/\s+/g, '_')
+      const targetItems = asString(args.targetItems).trim()
+      const targetTags = asString(args.targetTags).trim()
+      const warnings: string[] = []
+      if (targetItems === '' && targetTags === '') {
+        warnings.push(`未填 targetItems / targetTags，引擎将按 identifier="${rawId}" 匹配同名物品进行扩展。`)
+      }
+
+      const customBody = asString(args.componentsXml).trim()
+      const preset = asString(args.preset, 'light')
+      let bodyXml = customBody
+      if (bodyXml === '') {
+        if (preset === 'status_effect') {
+          bodyXml = '  <ItemComponent>\n    <StatusEffect type="OnUse" target="This">\n      <!-- TODO: 填入需要触发的效果 -->\n    </StatusEffect>\n  </ItemComponent>'
+        } else if (preset === 'custom') {
+          bodyXml = '  <!-- TODO: 在此填写要追加的 ItemComponent 元素（ItemExtensions 仅支持组件，不支持 Sprite/Body/Price） -->'
+        } else {
+          bodyXml = '  <LightComponent LightColor="50,255,50,255" Flicker="0.0" range="250" IsOn="true" />'
+        }
+      } else {
+        bodyXml = bodyXml.split(/\r?\n/).map((line) => (line.trim() === '' ? '' : `  ${line}`)).join('\n')
+      }
+
+      const attrs = [`identifier="${xmlAttr(rawId)}"`]
+      if (targetItems !== '') attrs.push(`items="${xmlAttr(targetItems)}"`)
+      if (targetTags !== '') attrs.push(`tags="${xmlAttr(targetTags)}"`)
+      const xml = `<Extension ${attrs.join(' ')}>\n${bodyXml}\n</Extension>\n`
+      let targetFile = asString(args.targetFile).trim()
+      if (targetFile === '') {
+        const doc = await readFilelist(modDir)
+        const entry = doc.entries.find((e) => e.tag.toLowerCase() === 'itemextensions')
+        targetFile = entry?.file ?? 'Items/ItemExtensions.xml'
+      }
+
+      const dryRun = asBoolean(args.dryRun, false)
+      let appendOutcome = 'dry-run'
+      let filelistAdded = false
+      if (!dryRun) {
+        const target = resolveInside(modDir, targetFile)
+        appendOutcome = await appendXmlBlock(target, xml, 'ItemExtensions')
+        const reg = await ensureRegistered(modDir, CONTENT_TAGS.itemExtensions, targetFile)
+        filelistAdded = reg.added
+      } else {
+        warnings.push('dryRun=true：未写盘。')
+      }
+
+      return {
+        ok: true,
+        identifier: rawId,
+        targetFile,
+        appendOutcome,
+        filelistAdded,
         dryRun,
         xml,
         warnings,

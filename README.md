@@ -6,7 +6,7 @@ DeepSeek Harness 插件：**潜渊症（Barotrauma）mod 制作工具集**。
 
 ---
 
-## 一、工具清单（17 个，全部已实现）
+## 一、工具清单（18 个，全部已实现）
 
 ### 阶段一 · 探测与规划
 
@@ -20,7 +20,8 @@ DeepSeek Harness 插件：**潜渊症（Barotrauma）mod 制作工具集**。
 
 | 工具 | 作用 |
 |---|---|
-| `barotrauma_gen_item` | 远程武器（**自动配套弹药与弹丸**）、近战武器、弹药、消耗品、穿戴装备、材料 |
+| `barotrauma_gen_item` | 远程武器（**自动配套弹药与弹丸**）、近战武器、弹药、消耗品、穿戴装备、工具、材料 |
+| `barotrauma_gen_item_extension` | 1.15+ 非覆盖式物品扩展（`<ItemExtensions>`），向现有物品追加组件不冲突 |
 | `barotrauma_gen_affliction` | 状态效果（affliction）：maxstrength / targets / Effect 区间 / 图标 |
 | `barotrauma_gen_character` | 怪物 / NPC：health、emitter、`<Inventory>` 掉落、`<ai>` 与目标优先级 |
 | `barotrauma_gen_event` | 随机事件三件套：`<EventSprites>` + `<EventPrefabs>` + `<EventSet>` |
@@ -30,7 +31,7 @@ DeepSeek Harness 插件：**潜渊症（Barotrauma）mod 制作工具集**。
 | 工具 | 作用 |
 |---|---|
 | `barotrauma_gen_lua` | Lua 骨架：大写 `Hook.Add(事件名, 唯一钩子名, 回调)`，带 CLIENT/SERVER 分支 |
-| `barotrauma_gen_csharp` | C# 内存脚本骨架 + `RunConfig.xml`；`legacy`(ACsMod) / `modern`(IAssemblyPlugin) |
+| `barotrauma_gen_csharp` | C# 插件/脚本骨架：`vanilla`（1.15.30+ 原版 `IBarotraumaPlugin` + `PluginInfo.xml`）/ LuaCs `legacy`/`modern` |
 
 ### 阶段四 · 本地化
 
@@ -85,10 +86,11 @@ DeepSeek Harness 插件：**潜渊症（Barotrauma）mod 制作工具集**。
 
 | 项 | 值 |
 |---|---|
-| 游戏版本 | **1.13.4.0**（Summer Update 2026 Hotfix 1） |
+| 游戏版本 | **1.15.34.1**（DLC Companion Update + Home & Harbor Expansion） |
 | 游戏目录 | `F:\SteamLibrary\steamapps\common\Barotrauma` |
-| buildid | `23799131` |
-| LuaCs | `Data\Mods\LuaCsForBarotrauma`（1.0.109），`0Harmony.dll` 在 |
+| buildid | `27058199` |
+| 原生插件 | 1.15.30.0+ 原版内置 `IBarotraumaPlugin`（.NET 8 + `PluginInfo.xml`） |
+| LuaCs | 工坊原版插件 `workshop/content/602960/2559634234`（v1.0.121） |
 | LocalMods | `<gameDir>\LocalMods`（**在游戏目录内**，不是 AppData 旧位置） |
 | 预览图真名 | `PreviewImage.png`（不是 `preview.png`） |
 
@@ -193,8 +195,8 @@ dsh plugin --profile <profile> add dsh-tool-barotrauma
 
 | 文件 | 内容 | 来源 |
 |---|---|---|
-| `src/vocabulary.ts` | 元素名 112 / 属性名 517 / 枚举值 352 条的中英对照 | 合作者「渊深 XML 翻译工具」的内置词表 |
-| `src/known-names.ts` | 元素名 11,635 / 属性名 3,327 / 枚举值 1,600 条 | 从**本机安装的游戏** `Content` 目录的 617 个 XML 抽取 |
+| `src/vocabulary.ts` | 元素名 205 / 属性名 597 / 枚举值 432 条的中英对照（含职业/天赋/命令） | 合作者「渊深 XML 翻译工具」新版词表 |
+| `src/known-names.ts` | 元素名 11,767 / 属性名 4,001 / 枚举值 1,793 条 | 从**本机安装的游戏** `v1.15.34.1` `Content` + DLC 690 个非文本 XML 抽取合并 |
 | `src/schemas.ts` | StatusEffect type/target、Item category、StatTypes、AbilityFlags、EventAction | 游戏自身数据 ∪ 官方 [BaroModDoc](https://regalis11.github.io/BaroModDoc/) |
 | `src/components.ts` | 85 个物品组件 / 609 条属性 | 官方 BaroModDoc 的 `ItemComponents/*` 页面 |
 

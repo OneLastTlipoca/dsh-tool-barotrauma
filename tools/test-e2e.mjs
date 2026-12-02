@@ -38,6 +38,7 @@ head('1. create_mod（骨架）')
 const created = await call('barotrauma_create_mod', {
   name: MOD, identifierPrefix: 'Xeno', features: ['items', 'characters', 'events', 'lua', 'csharp', 'localization'],
   outputRoot: scratch, modVersion: '0.1.0',
+  dependencies: [{ identifier: 'homeandharbor', names: 'Home & Harbor Expansion', steamAppIds: '3714450', isOptional: true, order: 'Above' }],
 })
 console.log(`目录 ${created.directories.join(' | ')}`)
 console.log(`新建 ${created.created.length} 个文件，filelist 记录 ${created.filelistEntries.length} 条`)
@@ -52,6 +53,12 @@ for (const spec of [
   const r = await call('barotrauma_gen_item', { modDir, ...spec, texture: `%ModDir%/Items/${spec.identifier}.png` })
   console.log(`  ${r.identifier} → ${r.targetFile}（${r.appendOutcome}）生成 ${r.generatedIdentifiers.join('+')}，本地化 +${r.localizationEntries}`)
 }
+
+head('2b. gen_item_extension（1.15+ 非覆盖扩展）')
+const ext = await call('barotrauma_gen_item_extension', {
+  modDir, identifier: '_ext_xeno_wrench', targetItems: 'wrench', preset: 'light',
+})
+console.log(`  ${ext.identifier} → ${ext.targetFile}（${ext.appendOutcome}）filelist+${ext.filelistAdded ? 1 : 0}`)
 
 head('3. gen_affliction')
 const aff = await call('barotrauma_gen_affliction', {

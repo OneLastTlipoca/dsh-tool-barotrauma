@@ -7,10 +7,10 @@
  *
  * 工具按潜渊症 mod 制作流程分 5 个阶段（权威清单见 {@link TOOL_NAMES}）：
  *   一 探测与规划（3）：detect_env / plan / create_mod
- *   二 内容 XML（4）  ：gen_item / gen_affliction / gen_character / gen_event
+ *   二 内容 XML（5）  ：gen_item / gen_item_extension / gen_affliction / gen_character / gen_event
  *   三 脚本（2）      ：gen_lua / gen_csharp
- *   四 本地化（2）    ：scan_l10n / translate
- *   五 校验与发布（4）：validate / gen_icon / pack / publish
+ *   四 本地化（3）    ：scan_l10n / translate / convert_names
+ *   五 校验与发布（5）：validate / describe_component / gen_icon / pack / publish
  *
  * 约定：execute 只返回一个 canonical 值；任何失败直接 throw（工具层记为 isError）。
  * @module dsh-tool-barotrauma
@@ -60,6 +60,7 @@ export const TOOL_NAMES: readonly string[] = [
   'barotrauma_plan',
   'barotrauma_create_mod',
   'barotrauma_gen_item',
+  'barotrauma_gen_item_extension',
   'barotrauma_gen_affliction',
   'barotrauma_gen_character',
   'barotrauma_gen_event',

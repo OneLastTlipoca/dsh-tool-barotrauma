@@ -140,7 +140,7 @@ export function registerPackTools(ctx: Context, _config: BarotraumaPluginConfig)
     description:
       '把 mod 目录打包成可直接分发的 zip（内含 mod 顶层目录，解压进 LocalMods 即可用）。' +
       '使用自带的最小 ZIP 写入器（store 模式），不依赖 7z/PowerShell 等外部工具。' +
-      '可选把预览图复制成 PreviewImage.png（创意工坊预览用，1.13.x 的真实文件名是 PreviewImage.png 而不是 preview.png）。',
+      '可选把预览图复制成 PreviewImage.png（创意工坊预览用，1.13+ / 1.15+ 的真实文件名是 PreviewImage.png 而不是 preview.png）。',
     parameters: {
       modDir: { type: 'string', required: true, description: 'mod 根目录。' },
       outputDir: { type: 'string', description: 'zip 输出目录，默认 <modDir>/dist。' },
@@ -329,6 +329,10 @@ export function registerPackTools(ctx: Context, _config: BarotraumaPluginConfig)
       for (const entry of doc.entries) {
         if (/\.(psd|xcf|rar|zip)$/i.test(entry.file)) blockingIssues.push(`filelist 里登记了源文件 ${entry.file}（应排除）`)
       }
+      const isCodeMod =
+        doc.entries.some((entry) => entry.tag.toLowerCase() === 'plugininfo') ||
+        await pathExists(join(modDir, 'PluginInfo.xml')) ||
+        await pathExists(join(modDir, 'CSharp'))
 
       const markdown = [
         `# ${title} — 创意工坊发布材料`,
@@ -367,6 +371,16 @@ export function registerPackTools(ctx: Context, _config: BarotraumaPluginConfig)
         '4. 点 Publish 上传；首次发布后记下工坊 ID，回填到 filelist.xml 的 steamworkshopid 属性。',
         '5. 上传后用另一个账号订阅，确认依赖与加载都正常。',
         '',
+        ...(isCodeMod
+          ? [
+              '',
+              '### 代码模组 / 插件附加要求（1.15.30+ 官方规则）',
+              '',
+              '- 含插件（`PluginInfo` / `.dll`）的模组**禁止玩家在加入服务器时从服务端直连下载**，必须先发布到 Steam 创意工坊。',
+              '- 若使用原版 C# 插件（`IBarotraumaPlugin`），发布前请务必运行 **Build Release**，确保打包进 Windows / Linux / macOS 的 Client 与 Server 程序集，且禁止对程序集做代码混淆。',
+            ]
+          : []),
+        '',
         '## 发布前检查',
         '',
         blockingIssues.length > 0 ? blockingIssues.map((item) => `- ⛔ ${item}`).join('\n') : '- ✅ 未发现阻塞项',
@@ -391,6 +405,7 @@ export function registerPackTools(ctx: Context, _config: BarotraumaPluginConfig)
           '订阅后依赖完整、无缺失内容包报错',
           'PreviewImage.png 已上传',
           'filelist.xml 回填 steamworkshopid',
+          ...(isCodeMod ? ['代码模组已完成 Release 构建且不依赖服务端直连下载'] : []),
         ],
         blockingIssues,
         documentPath,

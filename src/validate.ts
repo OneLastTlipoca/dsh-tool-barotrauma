@@ -32,7 +32,7 @@ import type { BarotraumaPluginConfig } from './config.js'
 import { listModXmlFiles, readFilelist } from './pack-io.js'
 import { parseLanguageKeys, scanEntries } from './l10n.js'
 import { ATTR_INDEX, buildNameIndex, checkName, TAG_INDEX, VALUE_ATTR_INDEX, VALUE_INDEX } from './names.js'
-import { CONTENT_TYPES, CONTENT_TYPES_LOWER } from './xml.js'
+import { CONTENT_TYPES, CONTENT_TYPES_LOWER, DEPRECATED_CONTENT_TYPES_LOWER } from './xml.js'
 import {
   ITEM_CATEGORIES,
   ITEM_CATEGORIES_LOWER,
@@ -98,7 +98,7 @@ function parseAttrs(input: string): Array<[string, string]> {
  * （`<Text>` 或 `<Other>`）才会被加载，漏登记就是真问题。
  */
 const NO_REGISTRATION_NEEDED =
-  /^(lua\/|csharp\/|bin\/|publish\/|dist\/|validation-report\.md$|plan\.json$|previewimage\.png$|modconfig\.xml$|runconfig\.xml$|assets\/content\/modconfig\.xml$)/i
+  /^(lua\/|csharp\/|bin\/|pluginsrc\/|windows\/|linux\/|mac\/|publish\/|dist\/|validation-report\.md$|plan\.json$|previewimage\.png$|modconfig\.xml$|runconfig\.xml$|assets\/content\/modconfig\.xml$)/i
 
 /** 存在 `ModConfig.xml` 时，这些前缀下的文件由它声明加载，无需 filelist 登记。 */
 const MODCONFIG_DECLARED = /^(config\/|assets\/)/i
@@ -711,19 +711,87 @@ export function registerValidateTools(ctx: Context, config: BarotraumaPluginConf
         }
       }
 
-      // 1b) filelist 子元素名必须是**官方内容类型**
-      // 权威依据：官方 ContentPackages · File list ——
-      // "The name of each of these child elements must be one of the content types"。
-      // 写错的后果不是"这一条不生效"，而是**整个内容包加载失败**，所以记 blocker。
+      const hasPluginInfo = doc.entries.some((entry) => entry.tag.toLowerCase() === 'plugininfo')
+      const declaredDepIds = new Set(
+        doc.dependencies.map((dep) => dep.identifier.trim().toLowerCase()).filter(Boolean),
+      )
+
+      // 1b) filelist 子元素名检查（对齐 1.15.34.1 ContentFile.cs）
+      // - 弃用类型（如 TraitorMissions）→ 引擎跳过并报警告（minor）
+      // - 含 PluginInfo 或 Dependency 的包 → 未知类型可能是插件通过 IContentFileRegistrar 动态注册的（minor）
+      // - 普通纯 XML 包 → 未知内容类型会导致加载失败（blocker）
       for (const entry of doc.entries) {
-        if (CONTENT_TYPES_LOWER.has(entry.tag.toLowerCase())) continue
+        const tagLower = entry.tag.toLowerCase()
+        if (CONTENT_TYPES_LOWER.has(tagLower)) continue
+        if (DEPRECATED_CONTENT_TYPES_LOWER.has(tagLower)) {
+          issues.push({
+            severity: 'minor',
+            code: 'FILELIST_DEPRECATED_TYPE',
+            message: `filelist 里的 <${entry.tag}> 在 1.15.34.1 已弃用（引擎会跳过并警告），请改用脚本事件系统（RandomEvents）`,
+            file: 'filelist.xml',
+          })
+          continue
+        }
         const suggestion = checkName(entry.tag, CONTENT_TYPE_INDEX)
-        issues.push({
-          severity: 'blocker',
-          code: 'FILELIST_UNKNOWN_TYPE',
-          message: `filelist 里的 <${entry.tag}> 不是官方内容类型${suggestion.suggestion !== null ? `（最接近的是 <${suggestion.suggestion}>）` : ''} —— 子元素名必须是内容类型之一，否则整个内容包加载失败`,
-          file: 'filelist.xml',
-        })
+        if (hasPluginInfo || doc.dependencies.length > 0) {
+          issues.push({
+            severity: 'minor',
+            code: 'FILELIST_DYNAMIC_OR_UNKNOWN_TYPE',
+            message: `filelist 里的 <${entry.tag}> 不是原版内置内容类型${suggestion.suggestion !== null ? `（若非自定义，最接近的是 <${suggestion.suggestion}>）` : ''}；若无插件通过 IContentFileRegistrar 注册该类型则会加载失败`,
+            file: 'filelist.xml',
+          })
+        } else {
+          issues.push({
+            severity: 'blocker',
+            code: 'FILELIST_UNKNOWN_TYPE',
+            message: `filelist 里的 <${entry.tag}> 不是官方内容类型${suggestion.suggestion !== null ? `（最接近的是 <${suggestion.suggestion}>）` : ''} —— 子元素名必须是内容类型之一，否则整个内容包加载失败`,
+            file: 'filelist.xml',
+          })
+        }
+      }
+
+      // 1c) <Dependency> 与 <FileGroup> 语义校验（1.15.30+）
+      for (const dep of doc.dependencies) {
+        if (dep.identifier.trim() === '') {
+          issues.push({
+            severity: 'major',
+            code: 'DEPENDENCY_MISSING_IDENTIFIER',
+            message: 'filelist.xml 里的 <Dependency> 缺少 identifier 属性 —— %ModDir:xxx% 与 <FileGroup> 无法引用它',
+            file: 'filelist.xml',
+          })
+        }
+        if (!dep.names && !dep.ids && !dep.steamAppIds) {
+          issues.push({
+            severity: 'major',
+            code: 'DEPENDENCY_MISSING_TARGET',
+            message: `<Dependency identifier="${dep.identifier}"> 至少需要 names / ids / steamappids 之一，否则游戏永远无法匹配该依赖`,
+            file: 'filelist.xml',
+          })
+        }
+      }
+      for (const group of doc.fileGroups) {
+        for (const cond of group.conditionals) {
+          const op = cond.operator.toLowerCase()
+          if (op !== 'and' && op !== 'or') {
+            issues.push({
+              severity: 'major',
+              code: 'FILEGROUP_BAD_OPERATOR',
+              message: `<FileGroup> 的 <Conditional operator="${cond.operator}"> 不合法（只允许 and / or）`,
+              file: 'filelist.xml',
+            })
+          }
+          for (const rawDep of cond.dependencies) {
+            const depId = rawDep.replace(/^ne\s+/i, '').trim().toLowerCase()
+            if (depId !== '' && !declaredDepIds.has(depId)) {
+              issues.push({
+                severity: 'major',
+                code: 'FILEGROUP_UNDECLARED_DEPENDENCY',
+                message: `<FileGroup> 引用了未在 <Dependency> 中声明的依赖标识符 "${depId}"`,
+                file: 'filelist.xml',
+              })
+            }
+          }
+        }
       }
 
       // 先把所有 XML 读进来：后面的检查需要两趟（先收集约定路径，再判定）
@@ -748,6 +816,7 @@ export function registerValidateTools(ctx: Context, config: BarotraumaPluginConf
       // 有 ModConfig.xml 时，Config/ 与 Assets/ 由它声明式加载，无需 filelist 登记
       const hasModConfig = [...contents.keys()].some((file) => normalizeRel(file) === 'modconfig.xml')
 
+      const hasPluginSrc = await pathExists(join(modDir, 'PluginSrc'))
       // 同一 LocalMods 下的兄弟 mod（识别跨 mod 资源引用用）
       let siblingMods: string[] = []
       try {
@@ -791,7 +860,23 @@ export function registerValidateTools(ctx: Context, config: BarotraumaPluginConf
         issues.push(...checkXmlStructure(raw, file))
 
         const effective = stripComments(raw)
-        issues.push(...checkConditionals(effective, file))
+        if (!/^filelist\.xml$/i.test(normalized)) {
+          issues.push(...checkConditionals(effective, file))
+        }
+        // <ItemExtensions> 校验：identifier / items / tags 不能全空（不写 items/tags 时引擎按 identifier 匹配同名物品）
+        if (/<ItemExtensions\b/i.test(effective)) {
+          for (const ext of effective.matchAll(/<Extension\b([^>]*)>/gi)) {
+            const extAttrs = ext[1] ?? ''
+            if (!/\b(identifier|items|tags)\s*=\s*"[^"]+"/i.test(extAttrs)) {
+              issues.push({
+                severity: 'major',
+                code: 'EXTENSION_MISSING_TARGET',
+                message: '<Extension> 缺少 identifier / items / tags，无法匹配任何目标物品',
+                file,
+              })
+            }
+          }
+        }
         // 官方封闭枚举：精确检查，始终开启（不依赖启发式）
         issues.push(...checkClosedEnums(effective, file))
         // 拼写检测是**可选**的：基准虽已换成原版全集，仍会有"mod 自有属性撞上某个原版名"的噪声
@@ -807,9 +892,26 @@ export function registerValidateTools(ctx: Context, config: BarotraumaPluginConf
         }
 
         for (const asset of collectAssetReferences(effective)) {
-          // 跨 mod 资源引用：`%ModDir:[MOD NAME]%/…`（官方 XML 页的路径变量）。
-          // 指向的是**另一个内容包**，本 mod 单独无法校验 —— 跳过，不当缺失。
-          if (/^%ModDir:/i.test(asset)) continue
+          // 跨 mod 资源引用：`%ModDir:<dependency_identifier>%/…`（1.15.30+ 推荐通过 <Dependency> 声明）。
+          const depMatch = /^%ModDir:([^%/]+)%/i.exec(asset)
+          if (depMatch !== null) {
+            const refDep = (depMatch[1] ?? '').trim()
+            if (refDep !== '' && !/^\[.*\]$/.test(refDep) && !declaredDepIds.has(refDep.toLowerCase())) {
+              const matchesByNameOrId = doc.dependencies.some((d) =>
+                (d.names ?? '').split(',').some((n) => n.trim().toLowerCase() === refDep.toLowerCase()) ||
+                (d.ids ?? '').split(',').some((id) => id.trim().toLowerCase() === refDep.toLowerCase()),
+              )
+              if (!matchesByNameOrId) {
+                issues.push({
+                  severity: 'minor',
+                  code: 'DEPENDENCY_UNDECLARED',
+                  message: `${asset} 引用了跨包资源 "${refDep}"，建议在 filelist.xml 中声明 <Dependency identifier="${refDep}" ... />`,
+                  file,
+                })
+              }
+            }
+            continue
+          }
           // 带占位符的路径无法静态检查：真实 mod 用 `[GENDER]` 这类占位，
           // 引擎运行时才替换（实测 Horny Europa 的 captain_torso_[GENDER]_1.png）。
           if (/[[\]{}]/.test(asset)) continue
@@ -841,6 +943,13 @@ export function registerValidateTools(ctx: Context, config: BarotraumaPluginConf
                 severity: 'minor',
                 code: 'ASSET_CROSS_MOD',
                 message: `${asset} 不在本 mod 里，但在同一个 LocalMods 下的「${crossMod}」里 —— 跨 mod 引用，需要那个 mod 同时启用`,
+                file,
+              })
+            } else if (hasPluginSrc && /plugininfo\.xml$/i.test(normalized) && /\.dll$/i.test(relative)) {
+              issues.push({
+                severity: 'minor',
+                code: 'PLUGIN_ASSEMBLY_NOT_BUILT',
+                message: `${asset} 尚未编译生成（存在 PluginSrc/ 源码目录，请运行 dotnet build -c Release 构建程序集）`,
                 file,
               })
             } else {

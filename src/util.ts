@@ -234,13 +234,13 @@ export function collectAssetReferences(raw: string): string[] {
 }
 
 /**
- * 从一个属性值里抽出所有 `%ModDir%/…` 或 `Content/…` 路径。
+ * 从一个属性值里抽出所有 `%ModDir%/…`、`%ModDir:<dep>%/…` 或 `Content/…` 路径。
  *
  * 边界 = 行首 / 空白 / 逗号 / 分号。这样 `%ModDir%/Content/x.png` 里的 `Content/`
  * 不会被误判成第二个路径（它前面是 `/`）。
  */
 function pathsInAttributeValue(value: string): string[] {
-  const boundary = /(?:^|[\s,;])(%ModDir%\/|Content\/)/g
+  const boundary = /(?:^|[\s,;])(%ModDir%(?::[^%/"]+)?\/|Content\/)/g
   const starts: number[] = []
   let match = boundary.exec(value)
   while (match !== null) {

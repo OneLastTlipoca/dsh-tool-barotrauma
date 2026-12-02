@@ -8,7 +8,7 @@
  *      `<Item category>` 的**实际取值**抽取。这是当前版本的 ground truth。
  *   2. **官方 BaroModDoc** 的名单（`refs/barodoc-remaining.md` B 节）。
  *
- * 为什么要并集：**官方文档比游戏旧**（文档标注 v0.17.12.0，本机游戏 1.13.4.0）。
+ * 为什么要并集：**官方文档比游戏旧**（文档标注 v0.17.12.0，已对齐官方源码 FakeFishGames/Barotrauma@96009ea (v1.15.34.1) 与 Home & Harbor DLC）。
  * 只用文档名单会把 `OnDeconstructed`（type）与 `Hidden`/`Thalamus`/`Projectile`/`Legacy`
  * （category）这些**原版自己在用**的取值误报成非法 —— 实测确实发生过。
  *
@@ -17,7 +17,7 @@
  * @module dsh-tool-barotrauma/schemas
  */
 
-/** `<StatusEffect>` 的 `type` 取值（原版实测 ∪ 官方文档，共 29 种）。 */
+/** `<StatusEffect>` 的 `type` 取值（`v1.15.34.1` ActionType ∪ 官方文档，共 32 种）。 */
 export const STATUS_EFFECT_TYPES: readonly string[] = [
   "Always",
   "OnPicked",
@@ -48,12 +48,15 @@ export const STATUS_EFFECT_TYPES: readonly string[] = [
   "OnDeath",
   "OnDeconstructed",
   "OnDeconstructing",
+  "OnTreatment",
+  "OnEquippedAsProsthetic",
+  "OnLatched",
 ]
 
 /** 上述名单的 lower 集合（XML 名称大小写不敏感）。 */
 export const STATUS_EFFECT_TYPES_LOWER: ReadonlySet<string> = new Set(STATUS_EFFECT_TYPES.map((v) => v.toLowerCase()))
 
-/** `<StatusEffect>` 的 `target` 取值（共 12 种）。 */
+/** `<StatusEffect>` 的 `target` 取值（`v1.15.34.1` TargetType，共 14 种）。 */
 export const STATUS_EFFECT_TARGETS: readonly string[] = [
   "This",
   "Parent",
@@ -67,6 +70,8 @@ export const STATUS_EFFECT_TARGETS: readonly string[] = [
   "AllLimbs",
   "LastLimb",
   "LinkedEntities",
+  "LinkedItemComponent",
+  "ParentLinkedItemComponent",
 ]
 
 /** 上述名单的 lower 集合。 */
@@ -180,6 +185,7 @@ export const STAT_TYPES: readonly string[] = [
   "DualWieldingPenaltyReduction",
   "NaturalMeleeAttackMultiplier",
   "NaturalRangedAttackMultiplier",
+  "AimWobble",
 ]
 
 /** `AbilityFlags` 取值（官方 StatTypes 页）。 */
@@ -199,7 +205,7 @@ export const ABILITY_FLAGS: readonly string[] = [
   "CanNotDieToAfflictions",
 ]
 
-/** 随机事件的动作元素名（官方 ScriptedEvents / EventActions 页）。 */
+/** 随机事件的动作元素名（`v1.15.34.1` `Events/EventActions/*.cs` ∪ 官方 DLC 动作，已移除废除的 `SetTraitorEventStateAction`）。 */
 export const EVENT_ACTIONS: readonly string[] = [
   "AfflictionAction",
   "CheckAfflictionAction",
@@ -248,7 +254,6 @@ export const EVENT_ACTIONS: readonly string[] = [
   "ReputationAction",
   "SetDataAction",
   "SetPriceMultiplierAction",
-  "SetTraitorEventStateAction",
   "SpawnAction",
   "StatusEffectAction",
   "TagAction",
@@ -262,12 +267,47 @@ export const EVENT_ACTIONS: readonly string[] = [
   "WaitAction",
   "WaitForItemFabricatedAction",
   "WaitForItemUsedAction",
+  // v1.15.34.1 原版源码新增/补全
+  "AddScoreAction",
+  "CancelEventAction",
+  "CheckDifficultyAction",
+  "CheckFireAction",
+  "CheckLocationAction",
+  "DamageBeaconStationAction",
+  "ForceSayAction",
+  "LayerAction",
+  "PersistentTagCharacterAction",
+  "SetEventStateAction",
+  "UnhideSubmarineEncounterAction",
+  // Home & Harbor DLC 插件注册动作
+  "CleanupSubmarineItemsAction",
+  "CollectOutpostMoneyAction",
+  "OpenOutpostManagementUIAction",
+  "CheckResourceAction",
+  "TryTriggerResourceMissionAction",
+  "UnlockMissionToUnvisitedLocationAction",
+  "ModifyResourceAction",
+  "SetOutpostOwnershipAction",
+  "WaitForPlayerOwnedOutpostAction",
+  "ConvertNPCToDwellerAction",
+  "DwellerTagAction",
+  "RemoveNPCDwellerAction",
+  "OutpostCeasefireAction",
+  "CheckModuleConstructionAction",
+  "CheckWorkstationAction",
+  "SetDwellerUnavailableAction",
+  "UnlockTechnologyAction",
+  "CreateShortcutAction",
+  "EnableShortcutNetworkAction",
+  "EnableDescendantsSpreadingAction",
+  "CheckTechnologyAction",
+  "DlcEndingAction",
 ]
 
 /** 上述名单的 lower 集合。 */
 export const EVENT_ACTIONS_LOWER: ReadonlySet<string> = new Set(EVENT_ACTIONS.map((v) => v.toLowerCase()))
 
-/** 物品组件元素名（官方 ItemComponents 页抓取结果，85 个）。 */
+/** 物品组件元素名（官方 ItemComponents 85 个 ∪ `v1.15.34.1` 源码 & DLC 组件，共 93 个）。 */
 export const ITEM_COMPONENT_ELEMENTS: readonly string[] = [
   "AdderComponent",
   "AndComponent",
@@ -354,6 +394,14 @@ export const ITEM_COMPONENT_ELEMENTS: readonly string[] = [
   "WifiComponent",
   "Wire",
   "XorComponent",
+  "SwappableProsthetic",
+  "TurretAmmo",
+  "SelectiveColliderComponent",
+  "InheritConditionFromLinkedWall",
+  "LinkedControllerCharacterComponent",
+  "ConnectionSelectorComponent",
+  "PowerPriority",
+  "GrowableResourceGeneratorComponent",
 ]
 
 /** 上述名单的 lower 集合。 */

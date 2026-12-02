@@ -1,12 +1,13 @@
 /**
  * dsh-tool-barotrauma — 阶段三：脚本脚手架（`barotrauma_gen_lua` / `barotrauma_gen_csharp`）。
  *
- * 关键事实（refs/reference.md E/F）：
- *   - `Lua/Autorun/` 与 `CSharp/{Shared,Client,Server}/` 是**硬编码目录**，放进去就会加载；
+ * 关键事实（1.15.30+ & LuaCs 文档）：
+ *   - `Lua/Autorun/` 是**硬编码目录**，配合工坊版 `LuaCsForBarotrauma` 自动执行；
  *   - Lua 钩子是**大写** `Hook.Add(事件名, 唯一钩子名, 回调)`；mod 根路径 = `table.pack(...)[1]`；
  *     `CLIENT` / `SERVER` / `Game.IsMultiplayer` 是全局；
- *   - C# 默认生成 **ACsMod 旧写法**（本机唯一真实样本、已验证可加载）；
- *     官方 2026 重构后的 `IAssemblyPlugin` 写法则标为未实测。
+ *   - **原版官方 C# 插件（1.15.30+ `style="vanilla"`）**：基于 .NET 8 与 `IBarotraumaPlugin`，
+ *     通过 `filelist.xml` 的 `<PluginInfo file="%ModDir%/PluginInfo.xml" />` 加载编译后的 Client/Server DLL；
+ *   - **LuaCs 内存脚本（`style="legacy"` / `"modern"`）**：`CSharp/{Shared,Client,Server}/` + `CSharp/RunConfig.xml`。
  * @module dsh-tool-barotrauma/scripts
  */
 
@@ -36,8 +37,7 @@ const KNOWN_LUA_EVENTS = [
   'changeFallDamage', 'human.CPRSuccess', 'human.CPRFailed',
 ]
 
-/** 校验钩子名：必须含点号前缀，避免和其他 mod 撞名。 */
-function hookNameWarning(prefix: string, event: string): string | null {
+function hookNameWarning(_prefix: string, event: string): string | null {
   if (!(KNOWN_LUA_EVENTS as readonly string[]).includes(event)) return null
   return null
 }
@@ -69,7 +69,7 @@ end)`).join('\n')
 -- 由 dsh-tool-barotrauma 生成于 ${nowIso()}
 --
 -- 硬编码目录：Lua/Autorun/ 下的脚本会被自动执行，**不需要**写进 filelist.xml。
--- 依赖 LuaCsForBarotrauma；F3 控制台可用 cl_reloadluacs（客户端）/ reloadluacs（服务端）重载。
+-- 依赖 LuaCsForBarotrauma（1.15.30+ 为工坊原版插件）；F3 控制台可用 cl_reloadluacs / reloadluacs 重载。
 -- 钩子签名：Hook.Add(事件名, 唯一钩子名, 回调)  —— 注意是大写 Hook.Add。
 -- 钩子名一律带 "${i.prefix}." 前缀：LuaCs 的 require 命名空间是跨 mod 共享的，裸名字会撞车。
 
@@ -83,13 +83,257 @@ ${blocks}
 `
 }
 
-/** 生成 C# 脚本。 */
+/** 构造原版 1.15.30+ 插件的 `PluginInfo.xml`（对照官方 BaseBaroPlugin）。 */
+export function buildPluginInfoXml(assemblyBaseName: string, notSyncedInMp = false): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8" ?>',
+    `<PluginInfos notsyncedinmultiplayer="${notSyncedInMp ? 'true' : 'false'}">`,
+    `  <MainAssemblyInfo assemblypath="%ModDir%/Windows/Server/${assemblyBaseName}Server.dll" platforms="Windows" targets="Server" />`,
+    `  <MainAssemblyInfo assemblypath="%ModDir%/Windows/Client/${assemblyBaseName}Client.dll" platforms="Windows" targets="Client" />`,
+    '',
+    `  <MainAssemblyInfo assemblypath="%ModDir%/Linux/Server/${assemblyBaseName}Server.dll" platforms="Linux" targets="Server" />`,
+    `  <MainAssemblyInfo assemblypath="%ModDir%/Linux/Client/${assemblyBaseName}Client.dll" platforms="Linux" targets="Client" />`,
+    '',
+    `  <MainAssemblyInfo assemblypath="%ModDir%/Mac/Server/${assemblyBaseName}Server.dll" platforms="Mac" targets="Server" />`,
+    `  <MainAssemblyInfo assemblypath="%ModDir%/Mac/Client/${assemblyBaseName}Client.dll" platforms="Mac" targets="Client" />`,
+    '</PluginInfos>',
+    '',
+  ].join('\n')
+}
+
+/** 生成原版 1.15.30+ 官方插件全套骨架文件（`IBarotraumaPlugin` + .NET 8 项目）。 */
+export function buildVanillaPluginFiles(input: {
+  modName: string
+  assemblyBaseName: string
+  namespace: string
+  className: string
+  deployParentDir?: string
+}): Array<{ file: string; content: string }> {
+  const { modName, assemblyBaseName, namespace, className } = input
+  const deployDir = input.deployParentDir ?? '../..'
+  const guid = '7c1c5d04-3108-447b-8ce6-9f5effa614ec'
+
+  const sharedCs = `using Barotrauma;
+using Barotrauma.Plugins;
+using Microsoft.Xna.Framework;
+
+// ${modName} — 原版 1.15.30+ 官方插件入口（IBarotraumaPlugin）
+// 由 dsh-tool-barotrauma 生成于 ${nowIso()}
+// 参考：https://regalis11.github.io/BaroModDoc/Plugins/GettingStarted.html
+namespace ${namespace};
+
+public partial class ${className} : IBarotraumaPlugin
+{
+    public static readonly IDebugConsole DebugConsole = PluginServiceProvider.GetService<IDebugConsole>();
+    public static readonly ISimpleHookService HookService = PluginServiceProvider.GetService<ISimpleHookService>();
+
+    public void Init()
+    {
+        DebugConsole.NewMessage("[${modName}] Plugin loaded", Color.Lime);
+        InitProjectSpecific();
+    }
+
+    public void OnContentLoaded()
+    {
+        // 本 mod 的 XML 内容加载完成后执行
+    }
+
+    partial void InitProjectSpecific();
+
+    public void Dispose()
+    {
+        // 通过 PluginServiceProvider 服务注册的 hook/组件会自动卸载；
+        // 自定义静态缓存与事件订阅请在此清理，避免阻断程序集卸载。
+        DebugConsole.NewMessage("[${modName}] Plugin unloaded", Color.Orange);
+    }
+}
+`
+
+  const clientCs = `using Barotrauma;
+using Barotrauma.Plugins;
+
+namespace ${namespace};
+
+public partial class ${className}
+{
+    partial void InitProjectSpecific()
+    {
+        // 仅客户端逻辑
+    }
+}
+`
+
+  const serverCs = `using Barotrauma;
+using Barotrauma.Plugins;
+
+namespace ${namespace};
+
+public partial class ${className}
+{
+    partial void InitProjectSpecific()
+    {
+        // 仅服务端逻辑
+    }
+}
+`
+
+  const buildDataProps = `<Project>
+  <PropertyGroup>
+    <ModName>${assemblyBaseName}</ModName>
+    <RepositoryURL></RepositoryURL>
+    <UsePublicizedAssemblies>false</UsePublicizedAssemblies>
+  </PropertyGroup>
+
+  <Import Project="UserBuildData.props" Condition="Exists('UserBuildData.props')" />
+</Project>
+`
+
+  const userBuildDataProps = `<Project>
+  <PropertyGroup>
+    <ModDeployDir>${deployDir}</ModDeployDir>
+  </PropertyGroup>
+</Project>
+`
+
+  const sharedProjItems = `<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <HasSharedItems>true</HasSharedItems>
+    <SharedGUID>${guid}</SharedGUID>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration">
+    <Import_RootNamespace>${namespace}</Import_RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)SharedItems.props" />
+    <Compile Include="$(MSBuildThisFileDirectory)SharedSource\**\*.cs" />
+  </ItemGroup>
+</Project>
+`
+
+  const sharedItemsProps = `<Project>
+  <ItemGroup Condition="'$(UsePublicizedAssemblies)' != 'true'">
+    <PackageReference Include="Barotrauma.ReferenceAssemblies.Vanilla" GeneratePathProperty="true" Version="*" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UsePublicizedAssemblies)' == 'true'">
+    <PackageReference Include="Barotrauma.ReferenceAssemblies.Vanilla.Publicized" GeneratePathProperty="true" Version="*" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Barotrauma.ReferenceAssemblies.Libraries" Version="*" />
+    <PackageReference Include="HarmonyX" Version="2.16.0" />
+    <PackageReference Include="System.Collections.Immutable" Version="9.0.0" />
+  </ItemGroup>
+</Project>
+`
+
+  const clientItemsProps = `<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);CLIENT</DefineConstants>
+    <BuildTarget>Client</BuildTarget>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <Import Project="..\BuildData.props" />
+  <Import Project="..\SharedProject\SharedProject.projitems" Label="Shared" />
+  <Import Project="..\SharedProject\SharedItems.props" />
+
+  <PropertyGroup>
+    <RootNamespace>${namespace}</RootNamespace>
+    <AssemblyName>$(ModName)$(BuildTarget)</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="ClientSource\**\*.cs" />
+  </ItemGroup>
+
+  <Target Name="CopyFiles" AfterTargets="Build">
+    <ItemGroup>
+      <FilesToCopy Include="$(TargetDir)$(TargetName).dll" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).deps.json" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(ModDeployDir)\$(PlatformName)\$(BuildTarget)" />
+  </Target>
+</Project>
+`
+
+  const serverItemsProps = `<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);SERVER</DefineConstants>
+    <BuildTarget>Server</BuildTarget>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <Import Project="..\BuildData.props" />
+  <Import Project="..\SharedProject\SharedProject.projitems" Label="Shared" />
+  <Import Project="..\SharedProject\SharedItems.props" />
+
+  <PropertyGroup>
+    <RootNamespace>${namespace}</RootNamespace>
+    <AssemblyName>$(ModName)$(BuildTarget)</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="ServerSource\**\*.cs" />
+  </ItemGroup>
+
+  <Target Name="CopyFiles" AfterTargets="Build">
+    <ItemGroup>
+      <FilesToCopy Include="$(TargetDir)$(TargetName).dll" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).deps.json" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(ModDeployDir)\$(PlatformName)\$(BuildTarget)" />
+  </Target>
+</Project>
+`
+
+  const winClientCsproj = `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PlatformName>Windows</PlatformName>
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+  </PropertyGroup>
+  <Import Project="ClientItems.props" />
+</Project>
+`
+
+  const winServerCsproj = `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PlatformName>Windows</PlatformName>
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+  </PropertyGroup>
+  <Import Project="ServerItems.props" />
+</Project>
+`
+
+  return [
+    { file: 'PluginInfo.xml', content: buildPluginInfoXml(assemblyBaseName) },
+    { file: 'PluginSrc/BuildData.props', content: buildDataProps },
+    { file: 'PluginSrc/UserBuildData.props', content: userBuildDataProps },
+    { file: 'PluginSrc/SharedProject/SharedProject.projitems', content: sharedProjItems },
+    { file: 'PluginSrc/SharedProject/SharedItems.props', content: sharedItemsProps },
+    { file: `PluginSrc/SharedProject/SharedSource/${className}.cs`, content: sharedCs },
+    { file: 'PluginSrc/ClientProject/ClientItems.props', content: clientItemsProps },
+    { file: 'PluginSrc/ClientProject/WindowsClient.csproj', content: winClientCsproj },
+    { file: `PluginSrc/ClientProject/ClientSource/${className}Client.cs`, content: clientCs },
+    { file: 'PluginSrc/ServerProject/ServerItems.props', content: serverItemsProps },
+    { file: 'PluginSrc/ServerProject/WindowsServer.csproj', content: winServerCsproj },
+    { file: `PluginSrc/ServerProject/ServerSource/${className}Server.cs`, content: serverCs },
+  ]
+}
+
+/** 生成 LuaCs 内存 C# 脚本（legacy=ACsMod / modern=IAssemblyPlugin）。 */
 function csharpScript(i: {
   modName: string
   namespace: string
   className: string
   style: 'legacy' | 'modern'
-  hookMethods: readonly string[]
 }): string {
   if (i.style === 'legacy') {
     return `using System;
@@ -101,9 +345,7 @@ using Barotrauma.Networking;
 // ${i.modName} — LuaCsForBarotrauma 内存脚本（ACsMod 旧写法）
 // 由 dsh-tool-barotrauma 生成于 ${nowIso()}
 //
-// 旧写法在本机真实 mod（BetterHealthUI (Updated)）里验证过可以加载；
-// 官方 2026 春季重构推荐的是 IAssemblyPlugin（见 style="modern"），但那套写法本机无样本。
-// 目录约定：CSharp/Shared 两端编译，CSharp/Client 仅客户端，CSharp/Server 仅服务端。
+// 如无需 LuaCs、直接针对原版 1.15.30+ 开发代码模组，请改用 style="vanilla"（IBarotraumaPlugin）。
 namespace ${i.namespace} {
     partial class ${i.className} : ACsMod {
         public ${i.className}() {
@@ -122,15 +364,7 @@ namespace ${i.namespace} {
 
 #if CLIENT
         private void InitClient() {
-            // 客户端补丁/钩子写这里。
-            // 注意：本机样本里的反射钩子是 GameMain.LuaCs.Hook.HookMethod(...)，
-            // 迁移指南说重构后要改成 LuaCsSetup.Instance.Hook.HookMethod(...) ——
-            // 本机 LuaCs 1.0.109 下哪个可用需进游戏实测。
-            // HookMethod(
-            //     "${i.className}_ExampleHook",
-            //     typeof(CharacterHealth).GetMethod("InitProjSpecific", BindingFlags.Instance | BindingFlags.NonPublic),
-            //     (object self, Dictionary<string, object> args) => { /* ... */ return null; },
-            //     LuaCsHook.HookMethodType.After, this);
+            // 客户端补丁/钩子写这里
         }
 #endif
     }
@@ -141,11 +375,10 @@ namespace ${i.namespace} {
   return `using System;
 using Barotrauma;
 
-// ${i.modName} — LuaCsForBarotrauma 内存脚本（2026 重构后的官方写法）
+// ${i.modName} — LuaCsForBarotrauma 内存脚本（IAssemblyPlugin）
 // 由 dsh-tool-barotrauma 生成于 ${nowIso()}
 //
-// ⚠️ 本机 LocalMods 里没有任何 IAssemblyPlugin 样本，这套写法只来自官方文档，
-//    在 LuaCs 1.0.109 下能否加载**需进游戏实测**。若加载失败请改用 style="legacy"。
+// ⚠️ 若无需 LuaCs 生态、直接编写原版 1.15.30+ 原生插件，请使用 style="vanilla"（IBarotraumaPlugin）。
 [assembly: IgnoreAccessChecksTo("Barotrauma")]
 [assembly: IgnoreAccessChecksTo("BarotraumaCore")]
 [assembly: IgnoreAccessChecksTo("DedicatedServer")]
@@ -159,7 +392,6 @@ namespace ${i.namespace} {
         public void OnLoadCompleted() {
         }
 
-        // 官方文档标注为「暂不支持」
         public void PreInitPatching() {
         }
 
@@ -171,7 +403,7 @@ namespace ${i.namespace} {
 `
 }
 
-/** RunConfig.xml（真实样本只有 Standard/Forced 这一种组合）。 */
+/** RunConfig.xml（LuaCs 内存脚本编译目标声明）。 */
 function runConfigXml(): string {
   return `${XML_HEADER}\n<RunConfig>\n  <Server>Standard</Server>\n  <Client>Forced</Client>\n</RunConfig>\n`
 }
@@ -282,17 +514,16 @@ export function registerScriptTools(ctx: Context, config: BarotraumaPluginConfig
   registerTool(ctx, defineTool({
     name: 'barotrauma_gen_csharp',
     description:
-      '生成 LuaCsForBarotrauma 的 C# 内存脚本骨架（含 CSharp/RunConfig.xml）。' +
-      '默认 style="legacy"（ACsMod 旧写法，本机真实样本已验证可加载）；style="modern" 为官方 2026 重构写法（IAssemblyPlugin），未实测。' +
-      '同时把 .cs 作为 <Other> 登记进 filelist.xml。',
+      '生成潜渊症 C# 插件/脚本骨架。默认 style="vanilla"（1.15.30+ 原版原生 IBarotraumaPlugin 插件 + .NET 8 项目 + PluginInfo.xml，无需 LuaCs）；' +
+      '也兼容 LuaCs 内存脚本：style="legacy"（ACsMod）与 style="modern"（LuaCs IAssemblyPlugin + CSharp/RunConfig.xml）。',
     parameters: {
       modDir: { type: 'string', required: true, description: 'mod 根目录。' },
       className: { type: 'string', required: true, description: '类名（ASCII，例如 PlasmaRifleMod）。' },
       namespace: { type: 'string', description: '命名空间，默认与类名同名。' },
       modName: { type: 'string', description: 'mod 显示名（仅用于日志文本）。' },
-      style: { type: 'string', enum: ['legacy', 'modern'], description: '写法，默认 legacy。' },
-      targetFolder: { type: 'string', enum: ['Shared', 'Client', 'Server'], description: '放到哪个编译目标目录，默认 Shared（两端都编译）。' },
-      registerInFilelist: { type: 'boolean', description: '是否登记进 filelist，默认 true。' },
+      style: { type: 'string', enum: ['vanilla', 'legacy', 'modern'], description: '写法，默认 vanilla（原版 1.15.30+ 原生插件）；legacy/modern 为 LuaCs 内存脚本。' },
+      targetFolder: { type: 'string', enum: ['Shared', 'Client', 'Server'], description: 'legacy/modern 专用：放到哪个编译目标目录，默认 Shared（两端都编译）。' },
+      registerInFilelist: { type: 'boolean', description: '是否登记进 filelist，默认 true（vanilla 登记 <PluginInfo>，legacy/modern 登记 <Other>）。' },
       overwrite: { type: 'boolean', description: '已存在时是否覆盖，默认 false。' },
       dryRun: { type: 'boolean', description: '只生成不写盘，默认 false。' },
     },
@@ -317,9 +548,9 @@ export function registerScriptTools(ctx: Context, config: BarotraumaPluginConfig
       render: (_args, value) => [{
         type: 'text',
         text: [
-          `C# 脚本（${value.style}）→ ${value.targetFile}（${value.written ? '已写入' : '未写入'}）`,
-          `RunConfig.xml：${value.runConfigPath}（${value.runConfigWritten ? '已创建' : '已存在/跳过'}）`,
-          `filelist 登记：${value.filelistAdded ? '新增记录' : '已有记录'}`,
+          `C#（${value.style}）→ ${value.targetFile}（${value.written ? '已写入' : '未写入'}）`,
+          `配置/清单文件：${value.runConfigPath || '(无)'}（${value.runConfigWritten ? '已创建' : '已存在/跳过'}）`,
+          `filelist 登记：${value.filelistAdded ? '新增记录' : '已有记录/跳过'}`,
           '',
           value.content,
           ...value.warnings.map((warning) => `⚠️ ${warning}`),
@@ -336,48 +567,83 @@ export function registerScriptTools(ctx: Context, config: BarotraumaPluginConfig
         throw new BarotraumaError('INVALID_ARGUMENT', 'className 必须是含 ASCII 字母/数字的合法 C# 标识符。')
       }
       const namespace = pascalCase(asString(args.namespace).trim()) || className
-      const styleRaw = asString(args.style, 'legacy')
-      const style: 'legacy' | 'modern' = styleRaw === 'modern' ? 'modern' : 'legacy'
+      const styleRaw = asString(args.style, 'vanilla')
+      const style: 'vanilla' | 'legacy' | 'modern' =
+        styleRaw === 'legacy' ? 'legacy' : styleRaw === 'modern' ? 'modern' : 'vanilla'
       const folderRaw = asString(args.targetFolder, 'Shared')
       const folder = folderRaw === 'Client' || folderRaw === 'Server' ? folderRaw : 'Shared'
       const modName = asString(args.modName).trim() || modDir.split(/[\\/]/).pop() || 'MyMod'
 
       const warnings: string[] = []
-      if (style === 'modern') {
-        warnings.push('style="modern" 使用 IAssemblyPlugin，本机无样本、未实测；若加载失败请改用 style="legacy"。')
-      }
-
-      const content = csharpScript({ modName, namespace, className, style, hookMethods: [] })
-      const targetFile = `CSharp/${folder}/${className}.cs`
       const dryRun = asBoolean(args.dryRun, false)
+      const overwrite = asBoolean(args.overwrite, false)
       let written = false
       let filelistAdded = false
       let runConfigWritten = false
       let runConfigPath = ''
+      let content = ''
+      let targetFile = ''
 
-      if (!dryRun) {
-        const target = resolveInside(modDir, targetFile)
-        if (await pathExists(target) && !asBoolean(args.overwrite, false)) {
-          warnings.push(`${targetFile} 已存在且 overwrite=false —— 未覆盖。`)
+      if (style === 'vanilla') {
+        const files = buildVanillaPluginFiles({
+          modName,
+          assemblyBaseName: className,
+          namespace,
+          className,
+        })
+        const mainEntry = files.find((f) => f.file.endsWith(`/${className}.cs`)) ?? files[0]
+        targetFile = mainEntry?.file ?? `PluginSrc/SharedProject/SharedSource/${className}.cs`
+        content = mainEntry?.content ?? ''
+        runConfigPath = resolveInside(modDir, 'PluginInfo.xml')
+
+        if (!dryRun) {
+          for (const item of files) {
+            const abs = resolveInside(modDir, item.file)
+            if (await pathExists(abs) && !overwrite) {
+              if (item.file === targetFile) warnings.push(`${targetFile} 已存在且 overwrite=false —— 未覆盖。`)
+            } else {
+              await writeFileEnsured(abs, item.content)
+              if (item.file === targetFile) written = true
+              if (item.file === 'PluginInfo.xml') runConfigWritten = true
+            }
+          }
+          if (asBoolean(args.registerInFilelist, true)) {
+            const registration = await ensureRegistered(modDir, CONTENT_TAGS.pluginInfo, 'PluginInfo.xml')
+            filelistAdded = registration.added
+          }
+          warnings.push('已生成原版 1.15.30+ IBarotraumaPlugin 骨架：请用 .NET 8 SDK（dotnet build -c Release）编译 PluginSrc 下的 WindowsClient.csproj 与 WindowsServer.csproj 生成 DLL。')
         } else {
-          await writeFileEnsured(target, content)
-          written = true
-        }
-
-        // RunConfig.xml 是硬编码文件名，缺了就不会编译
-        const runConfigTarget = resolveInside(modDir, 'CSharp/RunConfig.xml')
-        runConfigPath = runConfigTarget
-        if (!await pathExists(runConfigTarget)) {
-          await writeFileEnsured(runConfigTarget, runConfigXml())
-          runConfigWritten = true
-        }
-
-        if (written && asBoolean(args.registerInFilelist, true)) {
-          const registration = await ensureRegistered(modDir, CONTENT_TAGS.other, targetFile)
-          filelistAdded = registration.added
+          warnings.push('dryRun=true：未写盘。')
         }
       } else {
-        warnings.push('dryRun=true：未写盘。')
+        if (style === 'modern') {
+          warnings.push('style="modern" 使用 LuaCs IAssemblyPlugin 写法；若无需 LuaCs，建议改用原版官方 style="vanilla"。')
+        }
+        content = csharpScript({ modName, namespace, className, style })
+        targetFile = `CSharp/${folder}/${className}.cs`
+        if (!dryRun) {
+          const target = resolveInside(modDir, targetFile)
+          if (await pathExists(target) && !overwrite) {
+            warnings.push(`${targetFile} 已存在且 overwrite=false —— 未覆盖。`)
+          } else {
+            await writeFileEnsured(target, content)
+            written = true
+          }
+
+          const runConfigTarget = resolveInside(modDir, 'CSharp/RunConfig.xml')
+          runConfigPath = runConfigTarget
+          if (!await pathExists(runConfigTarget)) {
+            await writeFileEnsured(runConfigTarget, runConfigXml())
+            runConfigWritten = true
+          }
+
+          if (written && asBoolean(args.registerInFilelist, true)) {
+            const registration = await ensureRegistered(modDir, CONTENT_TAGS.other, targetFile)
+            filelistAdded = registration.added
+          }
+        } else {
+          warnings.push('dryRun=true：未写盘。')
+        }
       }
 
       void appendXmlBlock

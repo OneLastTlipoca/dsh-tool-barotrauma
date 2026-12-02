@@ -23,6 +23,7 @@ export interface FilelistEntry {
  */
 export const CONTENT_TAGS = {
   item: 'Item',
+  itemExtensions: 'ItemExtensions',
   character: 'Character',
   randomEvents: 'RandomEvents',
   text: 'Text',
@@ -30,43 +31,73 @@ export const CONTENT_TAGS = {
   sounds: 'Sounds',
   particles: 'Particles',
   submarine: 'Submarine',
+  pluginInfo: 'PluginInfo',
   other: 'Other',
 } as const
 
 export type ContentKind = keyof typeof CONTENT_TAGS
 
+/** 依赖声明（`<Dependency ... />`，Barotrauma 1.15.30+）。 */
+export interface FilelistDependency {
+  identifier: string
+  names?: string
+  ids?: string
+  steamAppIds?: string
+  isOptional?: boolean
+  order?: 'None' | 'Above' | 'Below'
+}
+
 /**
- * **官方内容类型全表**（45 个）。
+ * 原版官方内置内容类型（`FakeFishGames/Barotrauma@96009ea` v1.15.34.1 `ContentFile` 子类 ∪ 别名）。
  *
- * 来源：`https://regalis11.github.io/BaroModDoc/Intro/ContentTypes.html` 小节「Content types」
- * （原文注明 "As of v0.17.12.0"），配合「ContentPackages · File list」的硬约束：
- * *"The name of each of these child elements must be one of the content types"*。
- *
- * 也就是说 **filelist.xml 的子元素名写错 → 整个内容包加载失败**，
- * 所以这是必须校验的一项（`barotrauma_validate` 的 `FILELIST_UNKNOWN_TYPE`）。
- *
- * 注意：`Ragdolls` / `Animations` / `Names` / `Lua` / `CSharp` / `Config`
- * **都不在这个清单里** —— 它们既不是内容类型也不是 filelist 子元素。
- * （Lua/CSharp「不需登记」的依据在 LuaCsForBarotrauma 文档，不在官方 modding 文档里。）
+ * 依据源码 `BarotraumaShared/SharedSource/ContentManagement/ContentFile/*.cs`：
+ *   - 1.15.x 新增：`ContainerTag` / `DisembarkPerk` / `ItemExtensions` / `PluginInfo` / `Slideshows`
+ *   - `NonPlayerSubmarineFile`（`[TypePreviouslyKnownAs("EnemySubmarineFile")]`）同时接受 `NonPlayerSubmarine` 与 `EnemySubmarine`
+ *   - `BallastFloraFile`（`[AlternativeContentTypeNames("MapCreature")]`）同时接受 `BallastFlora` 与 `MapCreature`
+ *   - `OtherFile`（`[AlternativeContentTypeNames("None")]`）同时接受 `Other` 与 `None`
+ *   - `TraitorMissions` 在 `ContentFile.IsLegacyContentType` 中已弃用（跳过并报警告），见 `DEPRECATED_CONTENT_TYPES`
  */
-export const CONTENT_TYPES: readonly string[] = [
+export const VANILLA_CONTENT_TYPES: readonly string[] = [
   // 编辑器创建/编辑
-  'Submarine', 'BeaconStation', 'EnemySubmarine', 'Outpost', 'OutpostModule', 'Wreck',
-  // 半自动生成文档
-  'Item', 'Character', 'Afflictions',
-  // 全自动生成文档
-  'BackgroundCreaturePrefabs', 'BallastFlora', 'CaveGenerationParameters', 'Corpses', 'Decals',
-  'EventManagerSettings', 'Factions', 'ItemAssembly', 'Jobs', 'LevelGenerationParameters',
-  'LevelObjectPrefabs', 'LocationTypes', 'MapGenerationParameters', 'Missions', 'NPCConversations',
-  'NPCPersonalityTraits', 'NPCSets', 'Orders', 'OutpostConfig', 'Particles', 'RandomEvents',
-  'RuinConfig', 'ServerExecutable', 'SkillSettings', 'Sounds', 'StartItems', 'Structure',
-  'Talents', 'TalentTrees', 'Text', 'TraitorMissions', 'Tutorials', 'UIStyle', 'UpgradeModules',
-  'WreckAIConfig', 'Other',
+  'Submarine', 'BeaconStation', 'EnemySubmarine', 'NonPlayerSubmarine', 'Outpost', 'OutpostModule', 'Wreck',
+  // 核心内容
+  'Item', 'ItemExtensions', 'Character', 'Afflictions', 'PluginInfo',
+  // 全量内置 ContentFile 类型与别名
+  'BackgroundCreaturePrefabs', 'BallastFlora', 'MapCreature', 'CaveGenerationParameters',
+  'ContainerTag', 'Corpses', 'Decals', 'DisembarkPerk', 'EventManagerSettings', 'Factions',
+  'ItemAssembly', 'Jobs', 'LevelGenerationParameters', 'LevelObjectPrefabs', 'LocationTypes',
+  'MapGenerationParameters', 'Missions', 'NPCConversations', 'NPCPersonalityTraits', 'NPCSets',
+  'Orders', 'OutpostConfig', 'Particles', 'RandomEvents', 'RuinConfig', 'ServerExecutable',
+  'SkillSettings', 'Slideshows', 'Sounds', 'StartItems', 'Structure', 'Talents', 'TalentTrees',
+  'Text', 'Tutorials', 'UIStyle', 'UpgradeModules', 'WreckAIConfig', 'Other', 'None',
+]
+
+/** 官方《Home & Harbor》DLC 插件通过 `IContentFileRegistrar` 动态注册的内容类型（实测自 `DLC/Home & Harbor/filelist.xml`）。 */
+export const DLC_CONTENT_TYPES: readonly string[] = [
+  'PurchasableOutpostModules', 'EconomySettings', 'OutpostResources',
+  'Technology', 'TechnologyTree', 'TechnologyRecipeUnlock',
+  'OutpostSwappableInfo', 'OutpostCatalog',
+]
+
+/** 已弃用的内容类型（1.15.34.1 `IsLegacyContentType` 会跳过并提示警告）。 */
+export const DEPRECATED_CONTENT_TYPES: readonly string[] = [
+  'TraitorMissions',
+]
+
+/** **官方内容类型全表**（原版内置 ∪ DLC 官方注册）。 */
+export const CONTENT_TYPES: readonly string[] = [
+  ...VANILLA_CONTENT_TYPES,
+  ...DLC_CONTENT_TYPES,
 ]
 
 /** 内容类型的 lower 集合（Barotrauma 的 XML 名称大小写不敏感）。 */
 export const CONTENT_TYPES_LOWER: ReadonlySet<string> = new Set(
   CONTENT_TYPES.map((name) => name.toLowerCase()),
+)
+
+/** 已弃用内容类型的 lower 集合。 */
+export const DEPRECATED_CONTENT_TYPES_LOWER: ReadonlySet<string> = new Set(
+  DEPRECATED_CONTENT_TYPES.map((name) => name.toLowerCase()),
 )
 
 /** 构造 `filelist.xml` 全文。 */
@@ -75,6 +106,7 @@ export function buildFilelist(input: {
   modVersion: string
   gameVersion: string
   corePackage?: boolean
+  dependencies?: readonly FilelistDependency[]
   entries: readonly FilelistEntry[]
 }): string {
   const attrs = [
@@ -83,9 +115,18 @@ export function buildFilelist(input: {
     `corepackage="${input.corePackage === true ? 'True' : 'False'}"`,
     `gameversion="${xmlAttr(input.gameVersion)}"`,
   ].join(' ')
-  const body = input.entries
+  const depLines = (input.dependencies ?? []).map((dep) => {
+    const depAttrs = [`identifier="${xmlAttr(dep.identifier)}"`]
+    if (dep.names) depAttrs.push(`names="${xmlAttr(dep.names)}"`)
+    if (dep.ids) depAttrs.push(`ids="${xmlAttr(dep.ids)}"`)
+    if (dep.steamAppIds) depAttrs.push(`steamappids="${xmlAttr(dep.steamAppIds)}"`)
+    if (dep.isOptional !== undefined) depAttrs.push(`isoptional="${dep.isOptional ? 'true' : 'false'}"`)
+    if (dep.order) depAttrs.push(`order="${xmlAttr(dep.order)}"`)
+    return `  <Dependency ${depAttrs.join(' ')} />`
+  })
+  const entryLines = input.entries
     .map((entry) => `  <${entry.tag} file="%ModDir%/${xmlAttr(entry.file)}" />`)
-    .join('\n')
+  const body = [...depLines, ...entryLines].join('\n')
   return `${XML_HEADER}\n<contentpackage ${attrs}>\n${body}\n</contentpackage>\n`
 }
 

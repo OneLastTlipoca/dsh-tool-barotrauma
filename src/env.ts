@@ -1,12 +1,13 @@
 /**
  * dsh-tool-barotrauma — 环境探测（`barotrauma_detect_env`）。
  *
- * 潜渊症 1.13.x 的环境事实（本机实测，2026）：
+ * 潜渊症 1.13+ / 1.15+ 的环境事实（本机实测，2026）：
  *   - 游戏目录      ：<SteamLibrary>\steamapps\common\Barotrauma
  *   - LocalMods     ：**在游戏目录内**（`<gameDir>\LocalMods`），旧文档说的
  *                     `%LOCALAPPDATA%\Daedalic Entertainment GmbH\Barotrauma\LocalMods` 已不再使用
- *   - 版本号        ：`changelog.txt` 首行形如 `v1.13.4.0 (Summer Update 2026 Hotfix 1)`
- *   - LuaCs         ：`<gameDir>\Data\Mods\LuaCsForBarotrauma`（随内容包安装）
+ *   - 版本号        ：`changelog.txt` 首行形如 `v1.15.34.1 (DLC Companion Update)`
+ *   - 原生插件      ：1.15.30.0+ 原版内置 `IBarotraumaPlugin` 插件加载（`PluginInfo.xml`）
+ *   - LuaCs         ：1.15.30+ 已迁移为工坊插件包（`workshop/content/602960/2559634234`，旧版在 `Data/Mods/LuaCsForBarotrauma`）
  *
  * 本模块只做**只读探测**，不修改任何游戏文件。
  * @module dsh-tool-barotrauma/env
@@ -191,7 +192,7 @@ async function scanInstalledMods(localModsDir: string): Promise<InstalledMod[]> 
       hasLua: await pathExists(join(dir, 'Lua')),
       hasCSharp: await pathExists(join(dir, 'CSharp')),
       hasModConfig: await pathExists(join(dir, 'ModConfig.xml')),
-      hasPreview: await pathExists(join(dir, 'preview.png')),
+      hasPreview: (await pathExists(join(dir, 'PreviewImage.png'))) || (await pathExists(join(dir, 'preview.png'))),
       xmlFileCount: await countXmlFiles(dir, { left: XML_WALK_LIMIT }),
     })
   }
@@ -261,7 +262,7 @@ async function detectEnv(explicitGameDir: string, explicitLocalMods: string): Pr
   let localModsSource = ''
   const localModsCandidates: Array<[string, string]> = []
   if (explicitLocalMods !== '') localModsCandidates.push([resolve(explicitLocalMods), '显式参数'])
-  if (gameDir !== '') localModsCandidates.push([join(gameDir, 'LocalMods'), '游戏目录内（1.13.x 正确位置）'])
+  if (gameDir !== '') localModsCandidates.push([join(gameDir, 'LocalMods'), '游戏目录内（1.13+ / 1.15+ 正确位置）'])
   const appData = process.env['LOCALAPPDATA']
   if (appData !== undefined && appData !== '') {
     localModsCandidates.push([
@@ -280,23 +281,38 @@ async function detectEnv(explicitGameDir: string, explicitLocalMods: string): Pr
     issues.push('没找到 LocalMods 目录；生成 mod 前需要先确认游戏目录，或手动指定 localModsDir。')
   }
 
-  // LuaCs
+  // LuaCs（1.15.30+ 起改为工坊原版插件 2559634234；旧版在 Data/Mods/LuaCsForBarotrauma）
+  const isValidLuaCsDir = async (dir: string): Promise<boolean> =>
+    (await pathExists(join(dir, 'filelist.xml'))) || (await pathExists(join(dir, 'PluginInfo.xml')))
+
   const luaCsPaths: string[] = []
+  for (const library of steam.libraries) {
+    const wsLuaCs = join(library, 'steamapps', 'workshop', 'content', BAROTRAUMA_APP_ID, '2559634234')
+    if (await isValidLuaCsDir(wsLuaCs)) luaCsPaths.push(wsLuaCs)
+  }
   if (gameDir !== '') {
     for (const candidate of [
       join(gameDir, 'Data', 'Mods', 'LuaCsForBarotrauma'),
       join(gameDir, 'LuaCsForBarotrauma'),
       join(gameDir, 'Mods', 'LuaCsForBarotrauma'),
     ]) {
-      if (await pathExists(candidate)) luaCsPaths.push(candidate)
+      if (await isValidLuaCsDir(candidate)) luaCsPaths.push(candidate)
     }
   }
   if (localModsDir !== '') {
     for (const dir of await listDirs(localModsDir)) {
-      if (looksLikeLuaCs(basename(dir))) luaCsPaths.push(dir)
+      if (looksLikeLuaCs(basename(dir)) && await isValidLuaCsDir(dir)) luaCsPaths.push(dir)
     }
   }
-  const harmonyPresent = gameDir !== '' ? await pathExists(join(gameDir, '0Harmony.dll')) : false
+  let harmonyPresent = gameDir !== '' ? await pathExists(join(gameDir, '0Harmony.dll')) : false
+  if (!harmonyPresent) {
+    for (const p of luaCsPaths) {
+      if ((await pathExists(join(p, 'Windows', '0Harmony.dll'))) || (await pathExists(join(p, 'Windows', 'net8.0', '0Harmony.dll')))) {
+        harmonyPresent = true
+        break
+      }
+    }
+  }
   const luaCsInstalled = luaCsPaths.length > 0
 
   const installedMods = localModsDir !== '' ? await scanInstalledMods(localModsDir) : []

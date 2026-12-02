@@ -4,6 +4,33 @@
 
 ---
 
+## [0.6.1] — 2026-12-02
+
+全面对齐《潜渊症》**v1.15.34.1（DLC Companion Update + Home & Harbor Expansion）** 官方源码（`FakeFishGames/Barotrauma@96009ea`）与新版 `BaroModDoc`：
+
+### 新增
+
+- **新增第 18 个工具 `barotrauma_gen_item_extension`**：生成 `1.15+` 官方非覆盖式 `<ItemExtensions>` 扩展文件（支持 `light` / `status_effect` / `custom` 预设及 `items` / `tags` / `identifier` 三种匹配模式），自动登记 `<ItemExtensions>`。
+- **`barotrauma_gen_csharp` 与 `barotrauma_create_mod` 新增 `style="vanilla"`（并设为默认）**：生成官方 1.15.30+ 原生 C# 插件骨架（`IBarotraumaPlugin` + `PluginInfo.xml` + `.NET 8` `PluginSrc/` 项目结构，对照 `FakeFishGames/BaseBaroPlugin`）；兼容保留 LuaCs `legacy` / `modern`。
+- **`barotrauma_create_mod` 支持 `dependencies` 参数**：可直接生成 `1.15.30+` `<Dependency>` 依赖声明。
+- **`barotrauma_publish` 代码模组提示**：检测到 `PluginInfo.xml` / `CSharp/` 时自动提示官方新规（code mod 不可由服务端直连下载，必须发布到创意工坊且需 Release 全平台编译）。
+
+### 修复与更新
+
+- **内容类型表更新（[xml.ts](src/xml.ts)）**：补齐原版 1.15.34.1 新增的 `ContainerTag`、`DisembarkPerk`、`ItemExtensions`、`PluginInfo`、`Slideshows`、`NonPlayerSubmarine`、`MapCreature`、`None` 以及 DLC 动态内容类型（`PurchasableOutpostModules`、`EconomySettings`、`OutpostResources`、`Technology*`、`OutpostSwappableInfo`、`OutpostCatalog`）；对已弃用的 `TraitorMissions` 给出 `FILELIST_DEPRECATED_TYPE` 提示。
+- **闭集枚举与组件表更新（[schemas.ts](src/schemas.ts)）**：
+  - `StatusEffect.ActionType` +3：`OnTreatment`、`OnEquippedAsProsthetic`、`OnLatched`；
+  - `StatusEffect.TargetType` +2：`LinkedItemComponent`、`ParentLinkedItemComponent`；
+  - `StatTypes` +1：`AimWobble`；
+  - `EVENT_ACTIONS` 移除已废除的 `SetTraitorEventStateAction`，补齐 11 个原版动作 + 22 个 DLC 动作；
+  - `ITEM_COMPONENT_ELEMENTS` +8：`SwappableProsthetic`、`TurretAmmo`、`SelectiveColliderComponent`、`InheritConditionFromLinkedWall`、`LinkedControllerCharacterComponent`、`ConnectionSelectorComponent`、`PowerPriority`、`GrowableResourceGeneratorComponent`。
+- **升级合作者词表 [vocabulary.ts](src/vocabulary.ts)**：从新版《渊深xml翻译工具》提取更新，词表扩充至 **元素名 205（+93）/ 属性名 597（+80）/ 枚举值 432（+80）/ 白名单属性 16（+3）**，补全职业（`Jobs`）、天赋树（`TalentTrees` / `Talents`）、命令（`Orders`）等词条。
+- **重建 [known-names.ts](src/known-names.ts)**：合并 v1.15.34.1 `Content/` 与 `DLC/Home & Harbor/Content/` 的 690 个非文本 XML（11,767 元素名 / 4,001 属性名 / 1,793 枚举值）。
+- **校验器升级（[validate.ts](src/validate.ts) / [pack-io.ts](src/pack-io.ts) / [util.ts](src/util.ts)）**：支持 `<Dependency>` / `<FileGroup>` / `%ModDir:<dep>%/` 跨包引用解析与校验；支持 `DynamicallyLoadedFile` 插件动态类型降级提示；识别 `<ItemExtensions>` 与未编译 `PluginSrc/` 的 DLL 占位（`PLUGIN_ASSEMBLY_NOT_BUILT`）。
+- **环境探测修复（[env.ts](src/env.ts)）**：支持探测 Steam 工坊插件版 `LuaCsForBarotrauma`（`workshop/content/602960/2559634234`），排除仅有残留 `SettingsData.xml` 的旧目录误报；修复 `hasPreview` 识别 `PreviewImage.png`。
+
+---
+
 ## [0.5.0] — 2026-10-17
 
 ### 新增

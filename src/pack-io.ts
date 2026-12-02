@@ -17,15 +17,25 @@ import {
   readTextSafe,
   writeFileEnsured,
 } from './util.js'
-import { XML_HEADER, type FilelistEntry } from './xml.js'
+import { XML_HEADER, type FilelistDependency, type FilelistEntry } from './xml.js'
+
+/** filelist.xml 里的 `<FileGroup>` 条件分组。 */
+export interface FilelistGroup {
+  conditionals: Array<{ dependencies: string[]; operator: string }>
+  entries: FilelistEntry[]
+}
 
 /** filelist.xml 的解析结果。 */
 export interface FilelistDoc {
   path: string
   /** `<contentpackage>` 上的全部属性（原样保留，含我们没取证的）。 */
   attributes: Record<string, string>
-  /** 已登记的内容记录。 */
+  /** 已登记的内容记录（含 `<FileGroup>` 内的条件加载文件）。 */
   entries: FilelistEntry[]
+  /** 声明的 `<Dependency>` 列表（1.15.30+）。 */
+  dependencies: FilelistDependency[]
+  /** `<FileGroup>` 分组列表（1.15.30+）。 */
+  fileGroups: FilelistGroup[]
   raw: string
 }
 
@@ -53,17 +63,63 @@ export async function readFilelist(modDir: string): Promise<FilelistDoc> {
       `${path} 不存在或为空 —— 不是合法内容包。请先用 barotrauma_create_mod 建骨架，或用 barotrauma_detect_env 确认 mod 目录。`,
     )
   }
-  const openTag = /<contentpackage\b[^>]*>/i.exec(raw)?.[0] ?? ''
+  const stripped = raw.replace(/<!--[\s\S]*?-->/g, '')
+  const openTag = /<contentpackage\b[^>]*>/i.exec(stripped)?.[0] ?? ''
   const entries: FilelistEntry[] = []
-  const entryPattern = /<([A-Za-z][\w]*)\s+file\s*=\s*"%ModDir%\/([^"]*)"\s*\/?>/gi
-  let match = entryPattern.exec(raw)
-  while (match !== null) {
-    const tag = match[1]
-    const file = match[2]
-    if (tag !== undefined && file !== undefined) entries.push({ tag, file })
-    match = entryPattern.exec(raw)
+  const dependencies: FilelistDependency[] = []
+  const fileGroups: FilelistGroup[] = []
+
+  // 解析 <Dependency ... />
+  for (const depMatch of stripped.matchAll(/<Dependency\b([^>]*)\/?>/gi)) {
+    const attrs = parseAttributes(depMatch[1] ?? '')
+    const lowerMap: Record<string, string> = {}
+    for (const [k, v] of Object.entries(attrs)) lowerMap[k.toLowerCase()] = v
+    const orderRaw = (lowerMap['order'] ?? '').trim()
+    const order = /^above$/i.test(orderRaw) ? 'Above' : /^below$/i.test(orderRaw) ? 'Below' : /^none$/i.test(orderRaw) ? 'None' : undefined
+    dependencies.push({
+      identifier: lowerMap['identifier'] ?? '',
+      names: lowerMap['names'],
+      ids: lowerMap['ids'],
+      steamAppIds: lowerMap['steamappids'],
+      isOptional: lowerMap['isoptional'] !== undefined ? /^true$/i.test(lowerMap['isoptional']) : undefined,
+      order,
+    })
   }
-  return { path, attributes: parseAttributes(openTag), entries, raw }
+
+  // 解析 <FileGroup>...</FileGroup>
+  for (const fgMatch of stripped.matchAll(/<FileGroup\b[^>]*>([\s\S]*?)<\/FileGroup>/gi)) {
+    const inner = fgMatch[1] ?? ''
+    const conditionals: Array<{ dependencies: string[]; operator: string }> = []
+    for (const cMatch of inner.matchAll(/<Conditional\b([^>]*)\/?>/gi)) {
+      const cAttrs = parseAttributes(cMatch[1] ?? '')
+      const lowerC: Record<string, string> = {}
+      for (const [k, v] of Object.entries(cAttrs)) lowerC[k.toLowerCase()] = v
+      const deps = (lowerC['dependencies'] ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+      const op = (lowerC['operator'] ?? 'Or').trim()
+      conditionals.push({ dependencies: deps, operator: op })
+    }
+    const groupEntries: FilelistEntry[] = []
+    for (const eMatch of inner.matchAll(/<([A-Za-z][\w]*)\b([^>]*)\/?>/gi)) {
+      const tag = eMatch[1]
+      const attrText = eMatch[2] ?? ''
+      if (tag === undefined || /^conditional$/i.test(tag)) continue
+      const file = /\bfile\s*=\s*"%ModDir%\/([^"]*)"/i.exec(attrText)?.[1]
+      if (file !== undefined) groupEntries.push({ tag, file })
+    }
+    fileGroups.push({ conditionals, entries: groupEntries })
+  }
+
+  // 收集全部已登记内容文件（含 <FileGroup> 内的）
+  for (const tagMatch of stripped.matchAll(/<([A-Za-z][\w]*)\b([^>]*)\/?>/gi)) {
+    const tag = tagMatch[1]
+    const attrText = tagMatch[2] ?? ''
+    if (tag === undefined) continue
+    if (/^(contentpackage|dependency|filegroup|conditional)$/i.test(tag)) continue
+    const file = /\bfile\s*=\s*"%ModDir%\/([^"]*)"/i.exec(attrText)?.[1]
+    if (file !== undefined) entries.push({ tag, file })
+  }
+
+  return { path, attributes: parseAttributes(openTag), entries, dependencies, fileGroups, raw }
 }
 
 /** 内容包清单里的 `name` 属性。 */
