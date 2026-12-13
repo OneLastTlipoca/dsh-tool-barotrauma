@@ -6,10 +6,64 @@
  * @module dsh-tool-barotrauma/util
  */
 
-import type { Context } from '@deepseek-ai/cordis'
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path'
+
+/** 工具执行上下文（兼容 DSH 与标准 MCP Server 包装层）。 */
+export interface ToolExecutionContext {
+  signal?: AbortSignal
+}
+
+/** 工具文本/结构化输出块。 */
+export interface ToolOutputBlock {
+  type: string
+  text?: string
+  [key: string]: unknown
+}
+
+/** 从工具的 output.schema 字面量静态推导返回值类型（零第三方依赖，完整保留 strict 类型安全）。 */
+export type InferSchema<S> =
+  S extends { readonly type: 'string' } ? string :
+  S extends { readonly type: 'boolean' } ? boolean :
+  S extends { readonly type: 'number' | 'integer' } ? number :
+  S extends { readonly type: 'array'; readonly items: infer I } ? Array<InferSchema<I>> :
+  S extends { readonly type: 'object'; readonly properties: infer P } ? {
+    -readonly [K in keyof P as P[K] extends { readonly required: true } ? K : never]: InferSchema<P[K]>
+  } & {
+    -readonly [K in keyof P as P[K] extends { readonly required: true } ? never : K]?: InferSchema<P[K]>
+  } :
+  S extends { readonly type: 'object' } ? Record<string, unknown> :
+  any
+
+/** 轻量零依赖工具定义契约（结构完全兼容 `@deepseek-ai/dsh-tools`）。 */
+export interface ToolDefinition<TSchema = any, TResult = InferSchema<TSchema>> {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+  output?: {
+    schema?: TSchema
+    render?: (args: Record<string, unknown>, value: TResult) => ToolOutputBlock[]
+  }
+  timeoutMs?: number
+  isConcurrencySafe?: () => boolean
+  execute: (args: Record<string, unknown>, execCtx?: ToolExecutionContext) => Promise<TResult> | TResult
+}
+
+/** 轻量零依赖插件上下文契约（结构完全兼容 `@deepseek-ai/cordis` 的 `Context`）。 */
+export interface PluginContext {
+  tools: {
+    register(definition: ToolDefinition<any, any>): (() => void) | void
+  }
+  effect(fn: () => (() => void) | void, label?: string): void
+  get?<T = unknown>(key: string): T | undefined
+}
+
+/** 恒等工具定义辅助函数（从 output.schema 自动推导严格类型，零第三方运行时依赖）。 */
+export function defineTool<const TSchema extends Record<string, unknown>>(
+  definition: ToolDefinition<TSchema, InferSchema<TSchema>>,
+): ToolDefinition<TSchema, InferSchema<TSchema>> {
+  return definition
+}
 
 /** 本插件抛出的结构化错误。 */
 export class BarotraumaError extends Error {
@@ -259,12 +313,34 @@ function pathsInAttributeValue(value: string): string[] {
   return out
 }
 
+/**
+ * 清洗并校验本地化 XML 键名（兼容部分 MCP 宿主给含 `.` 的动态对象键外层包双引号/单引号）。
+ * 剥离首尾引号后若仍不符合合法 XML 标签名，则抛出 `INVALID_ARGUMENT`。
+ */
+export function sanitizeXmlKey(rawKey: string): { key: string; strippedQuotes: boolean } {
+  const trimmed = rawKey.trim()
+  let key = trimmed
+  let strippedQuotes = false
+  const quoted = /^"([A-Za-z_][\w.:-]*)"$/.exec(trimmed) ?? /^'([A-Za-z_][\w.:-]*)'$/.exec(trimmed)
+  if (quoted?.[1] !== undefined) {
+    key = quoted[1]
+    strippedQuotes = true
+  }
+  if (!/^[A-Za-z_][\w.:-]*$/.test(key)) {
+    throw new BarotraumaError(
+      'INVALID_ARGUMENT',
+      `非法本地化 XML 键名："${rawKey}"（仅允许字母/下划线开头，后接字母、数字、点、下划线、冒号或连字符）。`,
+    )
+  }
+  return { key, strippedQuotes }
+}
+
 // ── 插件注册 ─────────────────────────────────────────────────────────────────
 
 /**
  * 注册一个工具，并把「注册动作」绑定到当前 fiber 的 effect 上。
  * 插件卸载时 Cordis 会逐一注销，不需要手工管理 disposer。
  */
-export function registerTool(ctx: Context, definition: ToolDefinition): void {
+export function registerTool(ctx: PluginContext, definition: ToolDefinition<any, any>): void {
   ctx.effect(() => ctx.tools.register(definition), `tool:${definition.name}`)
 }

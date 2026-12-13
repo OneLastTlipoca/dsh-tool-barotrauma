@@ -11,8 +11,6 @@
  * @module dsh-tool-barotrauma/scripts
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import type { BarotraumaPluginConfig } from './config.js'
 import { appendXmlBlock, ensureRegistered, readFilelist } from './pack-io.js'
 import { XML_HEADER, CONTENT_TAGS } from './xml.js'
@@ -21,6 +19,7 @@ import {
   asString,
   asStringArray,
   BarotraumaError,
+  defineTool,
   nowIso,
   pascalCase,
   pathExists,
@@ -28,6 +27,7 @@ import {
   requireString,
   resolveInside,
   writeFileEnsured,
+  type PluginContext,
 } from './util.js'
 
 /** 真实出现过的 Lua 事件名（用于 description 提示与校验告警，不做硬性限制）。 */
@@ -83,22 +83,95 @@ ${blocks}
 `
 }
 
-/** 构造原版 1.15.30+ 插件的 `PluginInfo.xml`（对照官方 BaseBaroPlugin）。 */
-export function buildPluginInfoXml(assemblyBaseName: string, notSyncedInMp = false): string {
-  return [
+export type PluginPlatform = 'Windows' | 'Linux' | 'Mac'
+
+/** 构造原版 1.15.30+ 插件的 `PluginInfo.xml`（对照官方 BaseBaroPlugin，支持按平台精简声明）。 */
+export function buildPluginInfoXml(
+  assemblyBaseName: string,
+  notSyncedInMp = false,
+  platforms: readonly PluginPlatform[] = ['Windows', 'Linux', 'Mac'],
+): string {
+  const activePlatforms: readonly PluginPlatform[] =
+    platforms.length > 0 ? platforms : ['Windows', 'Linux', 'Mac']
+  const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8" ?>',
     `<PluginInfos notsyncedinmultiplayer="${notSyncedInMp ? 'true' : 'false'}">`,
-    `  <MainAssemblyInfo assemblypath="%ModDir%/Windows/Server/${assemblyBaseName}Server.dll" platforms="Windows" targets="Server" />`,
-    `  <MainAssemblyInfo assemblypath="%ModDir%/Windows/Client/${assemblyBaseName}Client.dll" platforms="Windows" targets="Client" />`,
-    '',
-    `  <MainAssemblyInfo assemblypath="%ModDir%/Linux/Server/${assemblyBaseName}Server.dll" platforms="Linux" targets="Server" />`,
-    `  <MainAssemblyInfo assemblypath="%ModDir%/Linux/Client/${assemblyBaseName}Client.dll" platforms="Linux" targets="Client" />`,
-    '',
-    `  <MainAssemblyInfo assemblypath="%ModDir%/Mac/Server/${assemblyBaseName}Server.dll" platforms="Mac" targets="Server" />`,
-    `  <MainAssemblyInfo assemblypath="%ModDir%/Mac/Client/${assemblyBaseName}Client.dll" platforms="Mac" targets="Client" />`,
-    '</PluginInfos>',
-    '',
-  ].join('\n')
+  ]
+  for (let idx = 0; idx < activePlatforms.length; idx += 1) {
+    const plat = activePlatforms[idx]
+    if (plat === undefined) continue
+    if (idx > 0) lines.push('')
+    lines.push(`  <MainAssemblyInfo assemblypath="%ModDir%/${plat}/Server/${assemblyBaseName}Server.dll" platforms="${plat}" targets="Server" />`)
+    lines.push(`  <MainAssemblyInfo assemblypath="%ModDir%/${plat}/Client/${assemblyBaseName}Client.dll" platforms="${plat}" targets="Client" />`)
+  }
+  lines.push('</PluginInfos>', '')
+  return lines.join('\n')
+}
+
+/** 构造自定义 ItemComponent 实战模板（1.15.38.1+ 原生插件实证规范）。 */
+function buildCustomItemComponentTemplate(input: {
+  modName: string
+  componentName: string
+  baseComponent: string
+}): string {
+  const { modName, componentName, baseComponent } = input
+  return `using Barotrauma.Networking;
+using Microsoft.Xna.Framework;
+using System;
+
+namespace Barotrauma.Items.Components
+{
+    /// <summary>
+    /// ${modName} — 自定义 ItemComponent（继承自 ${baseComponent}）。
+    /// 由 dsh-tool-barotrauma 生成于 ${nowIso()}
+    ///
+    /// Barotrauma 1.15.38.1+ 实战要点：
+    /// 1. 必须在 IBarotraumaPlugin.Init() 中调用 IItemComponentRegistrar.RegisterItemComponent&lt;${componentName}&gt;()；
+    /// 2. 判断实体移除请用 item.Removed（ItemComponent 自身没有 Removed 属性）；
+    /// 3. PlaySound 仅在 #if CLIENT 下可用；多人联机以服务端为准，通过 IServerSerializable 同步状态；
+    /// 4. 若继承 Projectile 做慢速冷发射，注意原版 Update 在 LinearVelocity.LengthSquared() &lt; 25f 时会自动失活。
+    /// </summary>
+    public partial class ${componentName} : ${baseComponent}, IServerSerializable
+    {
+        private readonly record struct CustomStateEventData(float Value) : IEventData;
+
+        [Serialize(1.0f, IsPropertySaveable.No,
+            description: "示例可序列化 XML 属性（在物品 XML 中可直接配置）。")]
+        public float ExampleFactor { get; set; }
+
+        public ${componentName}(Item item, ContentXElement element)
+            : base(item, element)
+        {
+        }
+
+        public override void Update(float deltaTime, Camera cam)
+        {
+            base.Update(deltaTime, cam);
+            if (item.Removed) { return; }
+            // TODO: 每帧更新逻辑（权威判定放在 GameMain.NetworkMember is not { IsClient: true }）
+        }
+
+#if SERVER
+        public override bool ValidateEventData(NetEntityEvent.IData data)
+            => TryExtractEventData<CustomStateEventData>(data, out _) || base.ValidateEventData(data);
+
+        public void ServerEventWrite(IWriteMessage msg, Client c, NetEntityEvent.IData? extraData = null)
+        {
+            CustomStateEventData data = ExtractEventData<CustomStateEventData>(extraData);
+            msg.WriteSingle(data.Value);
+        }
+#endif
+
+#if CLIENT
+        public void ClientEventRead(IReadMessage msg, float sendingTime)
+        {
+            float syncedValue = msg.ReadSingle();
+            ExampleFactor = syncedValue;
+        }
+#endif
+    }
+}
+`
 }
 
 /** 生成原版 1.15.30+ 官方插件全套骨架文件（`IBarotraumaPlugin` + .NET 8 项目）。 */
@@ -108,28 +181,78 @@ export function buildVanillaPluginFiles(input: {
   namespace: string
   className: string
   deployParentDir?: string
+  gameVersion?: string
+  modVersion?: string
+  authors?: string
+  referenceMode?: 'nuget' | 'local'
+  gameDir?: string
+  platforms?: readonly PluginPlatform[]
+  registerItemComponents?: boolean
+  template?: 'basic' | 'item_component'
+  componentName?: string
+  baseComponent?: string
 }): Array<{ file: string; content: string }> {
   const { modName, assemblyBaseName, namespace, className } = input
-  const deployDir = input.deployParentDir ?? '../..'
+  const deployDir = (input.deployParentDir ?? '../..').replace(/\\/g, '/')
+  const gameVersion = (input.gameVersion ?? '1.15.38.1').trim() || '1.15.38.1'
+  const modVersion = (input.modVersion ?? '1.0.0').trim() || '1.0.0'
+  const assemblyVersion = /^\d+\.\d+\.\d+\.\d+$/.test(modVersion)
+    ? modVersion
+    : /^\d+\.\d+\.\d+$/.test(modVersion)
+      ? `${modVersion}.0`
+      : '1.0.0.0'
+  const authors = (input.authors ?? 'ModAuthor').trim() || 'ModAuthor'
+  const template = input.template === 'item_component' ? 'item_component' : 'basic'
+  const registerComponents = input.registerItemComponents ?? (template === 'item_component')
+  const componentName = pascalCase(input.componentName ?? '') || `${className}Component`
+  const baseComponent = pascalCase(input.baseComponent ?? '') || 'ItemComponent'
+  const rawGameDir = (input.gameDir ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '')
+  const referenceMode: 'nuget' | 'local' =
+    input.referenceMode === 'local'
+      ? 'local'
+      : input.referenceMode === 'nuget'
+        ? 'nuget'
+        : rawGameDir !== ''
+          ? 'local'
+          : 'nuget'
+  const platforms: readonly PluginPlatform[] =
+    input.platforms && input.platforms.length > 0 ? input.platforms : ['Windows', 'Linux', 'Mac']
   const guid = '7c1c5d04-3108-447b-8ce6-9f5effa614ec'
 
+  const componentImport = template === 'item_component' ? 'using Barotrauma.Items.Components;\n' : ''
+  const registerSnippet = template === 'item_component'
+    ? `        ItemComponentRegistrar = PluginServiceProvider.GetService<IItemComponentRegistrar>();\n        ItemComponentRegistrar?.RegisterItemComponent<${componentName}>();\n`
+    : registerComponents
+      ? `        ItemComponentRegistrar = PluginServiceProvider.GetService<IItemComponentRegistrar>();\n        // 自定义 ItemComponent 必须在此显式注册，否则 XML 加载报错 Could not find the component：\n        // ItemComponentRegistrar?.RegisterItemComponent<MyCustomComponent>();\n`
+      : ''
+  const registrarProp = (template === 'item_component' || registerComponents)
+    ? '    public static IItemComponentRegistrar? ItemComponentRegistrar { get; private set; }\n'
+    : ''
+  const registrarDispose = (template === 'item_component' || registerComponents)
+    ? '        ItemComponentRegistrar = null;\n'
+    : ''
+
   const sharedCs = `using Barotrauma;
-using Barotrauma.Plugins;
+${componentImport}using Barotrauma.Plugins;
 using Microsoft.Xna.Framework;
 
 // ${modName} — 原版 1.15.30+ 官方插件入口（IBarotraumaPlugin）
 // 由 dsh-tool-barotrauma 生成于 ${nowIso()}
 // 参考：https://regalis11.github.io/BaroModDoc/Plugins/GettingStarted.html
+// 注意：所有 PluginServiceProvider.GetService<T>() 必须在 Init() 内调用（不可放 static readonly），
+// 否则在 Activator.CreateInstance 阶段尚未加入 loadedPlugins 会触发 Transient Service 异常。
 namespace ${namespace};
 
 public partial class ${className} : IBarotraumaPlugin
 {
-    public static readonly IDebugConsole DebugConsole = PluginServiceProvider.GetService<IDebugConsole>();
-    public static readonly ISimpleHookService HookService = PluginServiceProvider.GetService<ISimpleHookService>();
-
+    public static IDebugConsole? DebugConsole { get; private set; }
+    public static ISimpleHookService? HookService { get; private set; }
+${registrarProp}
     public void Init()
     {
-        DebugConsole.NewMessage("[${modName}] Plugin loaded", Color.Lime);
+        DebugConsole = PluginServiceProvider.GetService<IDebugConsole>();
+        HookService = PluginServiceProvider.GetService<ISimpleHookService>();
+${registerSnippet}        DebugConsole?.NewMessage("[${modName}] Plugin loaded", Color.Lime);
         InitProjectSpecific();
     }
 
@@ -143,8 +266,10 @@ public partial class ${className} : IBarotraumaPlugin
     public void Dispose()
     {
         // 通过 PluginServiceProvider 服务注册的 hook/组件会自动卸载；
-        // 自定义静态缓存与事件订阅请在此清理，避免阻断程序集卸载。
-        DebugConsole.NewMessage("[${modName}] Plugin unloaded", Color.Orange);
+        // 自定义静态缓存与服务引用请在此清空，避免阻断可卸载 PluginLoadContext。
+        DebugConsole?.NewMessage("[${modName}] Plugin unloaded", Color.Orange);
+${registrarDispose}        HookService = null;
+        DebugConsole = null;
     }
 }
 `
@@ -182,7 +307,13 @@ public partial class ${className}
     <ModName>${assemblyBaseName}</ModName>
     <RepositoryURL></RepositoryURL>
     <UsePublicizedAssemblies>false</UsePublicizedAssemblies>
-  </PropertyGroup>
+    <!-- Barotrauma 1.15.30+ PluginLoader.GetMetadata 强制校验 Version / Company(Authors) / GameVersion -->
+    <Version>${modVersion}</Version>
+    <AssemblyVersion>${assemblyVersion}</AssemblyVersion>
+    <Authors>${authors}</Authors>
+    <Company>${authors}</Company>
+    <BarotraumaGameVersion>${gameVersion}</BarotraumaGameVersion>
+${referenceMode === 'local' ? `    <BarotraumaGameDir>${rawGameDir || 'F:/SteamLibrary/steamapps/common/Barotrauma'}</BarotraumaGameDir>\n` : ''}  </PropertyGroup>
 
   <Import Project="UserBuildData.props" Condition="Exists('UserBuildData.props')" />
 </Project>
@@ -206,12 +337,68 @@ public partial class ${className}
   </PropertyGroup>
   <ItemGroup>
     <Content Include="$(MSBuildThisFileDirectory)SharedItems.props" />
-    <Compile Include="$(MSBuildThisFileDirectory)SharedSource\**\*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SharedSource/**/*.cs" />
   </ItemGroup>
 </Project>
 `
 
-  const sharedItemsProps = `<Project>
+  const sharedItemsProps = referenceMode === 'local'
+    ? `<Project>
+  <!-- 1.15.30+ 必需的 GameVersion 程序集元数据（缺失会报 MissingMetadata） -->
+  <ItemGroup>
+    <AssemblyMetadata Include="GameVersion" Value="$(BarotraumaGameVersion)" />
+  </ItemGroup>
+
+  <!-- 本地离线引用游戏目录 DLL（1.15.38.1+ 必须包含 XNATypes.dll 与 Lidgren.NetStandard.dll） -->
+  <ItemGroup Condition="'$(BuildTarget)' == 'Client'">
+    <Reference Include="Barotrauma">
+      <HintPath>$(BarotraumaGameDir)/Barotrauma.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(BuildTarget)' == 'Server'">
+    <Reference Include="DedicatedServer">
+      <HintPath>$(BarotraumaGameDir)/DedicatedServer.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="BarotraumaCore">
+      <HintPath>$(BarotraumaGameDir)/BarotraumaCore.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="XNATypes">
+      <HintPath>$(BarotraumaGameDir)/XNATypes.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Farseer.NetStandard">
+      <HintPath>$(BarotraumaGameDir)/Farseer.NetStandard.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="MonoGame.Framework.Windows.NetStandard">
+      <HintPath>$(BarotraumaGameDir)/MonoGame.Framework.Windows.NetStandard.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Lidgren.NetStandard">
+      <HintPath>$(BarotraumaGameDir)/Lidgren.NetStandard.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(BarotraumaGameDir)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Collections.Immutable">
+      <HintPath>$(BarotraumaGameDir)/System.Collections.Immutable.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
+`
+    : `<Project>
+  <!-- 1.15.30+ 必需的 GameVersion 程序集元数据（缺失会报 MissingMetadata） -->
+  <ItemGroup>
+    <AssemblyMetadata Include="GameVersion" Value="$(BarotraumaGameVersion)" />
+  </ItemGroup>
   <ItemGroup Condition="'$(UsePublicizedAssemblies)' != 'true'">
     <PackageReference Include="Barotrauma.ReferenceAssemblies.Vanilla" GeneratePathProperty="true" Version="*" />
   </ItemGroup>
@@ -231,14 +418,15 @@ public partial class ${className}
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DefineConstants>$(DefineConstants);CLIENT</DefineConstants>
     <BuildTarget>Client</BuildTarget>
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
-  <Import Project="..\BuildData.props" />
-  <Import Project="..\SharedProject\SharedProject.projitems" Label="Shared" />
-  <Import Project="..\SharedProject\SharedItems.props" />
+  <Import Project="../BuildData.props" />
+  <Import Project="../SharedProject/SharedProject.projitems" Label="Shared" />
+  <Import Project="../SharedProject/SharedItems.props" />
 
   <PropertyGroup>
     <RootNamespace>${namespace}</RootNamespace>
@@ -246,16 +434,15 @@ public partial class ${className}
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="ClientSource\**\*.cs" />
+    <Compile Include="ClientSource/**/*.cs" />
   </ItemGroup>
 
   <Target Name="CopyFiles" AfterTargets="Build">
     <ItemGroup>
       <FilesToCopy Include="$(TargetDir)$(TargetName).dll" />
-      <FilesToCopy Include="$(TargetDir)$(TargetName).deps.json" />
-      <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
     </ItemGroup>
-    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(ModDeployDir)\$(PlatformName)\$(BuildTarget)" />
+    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(ModDeployDir)/$(PlatformName)/$(BuildTarget)" />
   </Target>
 </Project>
 `
@@ -265,14 +452,15 @@ public partial class ${className}
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DefineConstants>$(DefineConstants);SERVER</DefineConstants>
     <BuildTarget>Server</BuildTarget>
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
-  <Import Project="..\BuildData.props" />
-  <Import Project="..\SharedProject\SharedProject.projitems" Label="Shared" />
-  <Import Project="..\SharedProject\SharedItems.props" />
+  <Import Project="../BuildData.props" />
+  <Import Project="../SharedProject/SharedProject.projitems" Label="Shared" />
+  <Import Project="../SharedProject/SharedItems.props" />
 
   <PropertyGroup>
     <RootNamespace>${namespace}</RootNamespace>
@@ -280,16 +468,15 @@ public partial class ${className}
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="ServerSource\**\*.cs" />
+    <Compile Include="ServerSource/**/*.cs" />
   </ItemGroup>
 
   <Target Name="CopyFiles" AfterTargets="Build">
     <ItemGroup>
       <FilesToCopy Include="$(TargetDir)$(TargetName).dll" />
-      <FilesToCopy Include="$(TargetDir)$(TargetName).deps.json" />
-      <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
     </ItemGroup>
-    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(ModDeployDir)\$(PlatformName)\$(BuildTarget)" />
+    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(ModDeployDir)/$(PlatformName)/$(BuildTarget)" />
   </Target>
 </Project>
 `
@@ -312,8 +499,8 @@ public partial class ${className}
 </Project>
 `
 
-  return [
-    { file: 'PluginInfo.xml', content: buildPluginInfoXml(assemblyBaseName) },
+  const files: Array<{ file: string; content: string }> = [
+    { file: 'PluginInfo.xml', content: buildPluginInfoXml(assemblyBaseName, false, platforms) },
     { file: 'PluginSrc/BuildData.props', content: buildDataProps },
     { file: 'PluginSrc/UserBuildData.props', content: userBuildDataProps },
     { file: 'PluginSrc/SharedProject/SharedProject.projitems', content: sharedProjItems },
@@ -326,6 +513,15 @@ public partial class ${className}
     { file: 'PluginSrc/ServerProject/WindowsServer.csproj', content: winServerCsproj },
     { file: `PluginSrc/ServerProject/ServerSource/${className}Server.cs`, content: serverCs },
   ]
+
+  if (template === 'item_component') {
+    files.push({
+      file: `PluginSrc/SharedProject/SharedSource/${componentName}.cs`,
+      content: buildCustomItemComponentTemplate({ modName, componentName, baseComponent }),
+    })
+  }
+
+  return files
 }
 
 /** 生成 LuaCs 内存 C# 脚本（legacy=ACsMod / modern=IAssemblyPlugin）。 */
@@ -409,7 +605,7 @@ function runConfigXml(): string {
 }
 
 /** 注册脚本脚手架工具。 */
-export function registerScriptTools(ctx: Context, config: BarotraumaPluginConfig): void {
+export function registerScriptTools(ctx: PluginContext, config: BarotraumaPluginConfig): void {
   // ── barotrauma_gen_lua ───────────────────────────────────────────────────
   registerTool(ctx, defineTool({
     name: 'barotrauma_gen_lua',
@@ -522,6 +718,16 @@ export function registerScriptTools(ctx: Context, config: BarotraumaPluginConfig
       namespace: { type: 'string', description: '命名空间，默认与类名同名。' },
       modName: { type: 'string', description: 'mod 显示名（仅用于日志文本）。' },
       style: { type: 'string', enum: ['vanilla', 'legacy', 'modern'], description: '写法，默认 vanilla（原版 1.15.30+ 原生插件）；legacy/modern 为 LuaCs 内存脚本。' },
+      template: { type: 'string', enum: ['basic', 'item_component'], description: 'vanilla 专用：basic（基础入口）或 item_component（自动生成自定义 ItemComponent + IItemComponentRegistrar 注册骨架）。' },
+      componentName: { type: 'string', description: 'template="item_component" 专用：自定义组件类名（例如 TrackingRangedWeapon）。' },
+      baseComponent: { type: 'string', description: 'template="item_component" 专用：继承的基类组件名（默认 ItemComponent，如 RangedWeapon / Projectile）。' },
+      registerItemComponents: { type: 'boolean', description: 'vanilla 专用：是否在 Init() 中注入 IItemComponentRegistrar 注册桩，template="item_component" 时默认 true。' },
+      gameVersion: { type: 'string', description: 'vanilla 专用：写入 AssemblyMetadata("GameVersion") 的目标游戏版本，默认从 filelist.xml 读取或回退 1.15.38.1。' },
+      modVersion: { type: 'string', description: 'vanilla 专用：插件程序集版本号，默认 1.0.0。' },
+      authors: { type: 'string', description: 'vanilla 专用：写入 Company/Authors 元数据的作者名（必填元数据，默认 ModAuthor）。' },
+      referenceMode: { type: 'string', enum: ['nuget', 'local'], description: 'vanilla 专用：引用模式；local 使用本机 gameDir 离线 DLL（含 XNATypes.dll），nuget 使用官方引用包。给了 gameDir 时默认 local。' },
+      gameDir: { type: 'string', description: 'vanilla 专用：本机潜渊症安装目录（referenceMode="local" 时写入 BarotraumaGameDir）。' },
+      platforms: { type: 'array', items: { type: 'string', enum: ['Windows', 'Linux', 'Mac'] }, description: 'vanilla 专用：PluginInfo.xml 声明的目标平台列表，默认按需或全平台。' },
       targetFolder: { type: 'string', enum: ['Shared', 'Client', 'Server'], description: 'legacy/modern 专用：放到哪个编译目标目录，默认 Shared（两端都编译）。' },
       registerInFilelist: { type: 'boolean', description: '是否登记进 filelist，默认 true（vanilla 登记 <PluginInfo>，legacy/modern 登记 <Other>）。' },
       overwrite: { type: 'boolean', description: '已存在时是否覆盖，默认 false。' },
@@ -585,11 +791,41 @@ export function registerScriptTools(ctx: Context, config: BarotraumaPluginConfig
       let targetFile = ''
 
       if (style === 'vanilla') {
+        let detectedGameVersion = asString(args.gameVersion).trim()
+        if (detectedGameVersion === '') {
+          try {
+            const fl = await readFilelist(modDir)
+            const gvEntry = Object.entries(fl.attributes).find(([k]) => k.toLowerCase() === 'gameversion')
+            if (gvEntry?.[1]?.trim()) detectedGameVersion = gvEntry[1].trim()
+          } catch {
+            // filelist 尚未创建时回退默认版本
+          }
+        }
+        const rawPlatforms = asStringArray(args.platforms).filter(
+          (p): p is PluginPlatform => p === 'Windows' || p === 'Linux' || p === 'Mac',
+        )
+        const gameDirArg = asString(args.gameDir).trim() || (config.gameDir ?? '')
+        const refModeRaw = asString(args.referenceMode).trim()
+        const referenceMode: 'nuget' | 'local' | undefined =
+          refModeRaw === 'local' ? 'local' : refModeRaw === 'nuget' ? 'nuget' : undefined
+        const templateRaw = asString(args.template, 'basic')
+        const template: 'basic' | 'item_component' = templateRaw === 'item_component' ? 'item_component' : 'basic'
+
         const files = buildVanillaPluginFiles({
           modName,
           assemblyBaseName: className,
           namespace,
           className,
+          gameVersion: detectedGameVersion || '1.15.38.1',
+          modVersion: asString(args.modVersion, '1.0.0').trim() || '1.0.0',
+          authors: asString(args.authors, 'ModAuthor').trim() || 'ModAuthor',
+          referenceMode,
+          gameDir: gameDirArg,
+          platforms: rawPlatforms.length > 0 ? rawPlatforms : undefined,
+          registerItemComponents: args.registerItemComponents === undefined ? undefined : asBoolean(args.registerItemComponents, false),
+          template,
+          componentName: asString(args.componentName).trim() || undefined,
+          baseComponent: asString(args.baseComponent).trim() || undefined,
         })
         const mainEntry = files.find((f) => f.file.endsWith(`/${className}.cs`)) ?? files[0]
         targetFile = mainEntry?.file ?? `PluginSrc/SharedProject/SharedSource/${className}.cs`
@@ -611,7 +847,7 @@ export function registerScriptTools(ctx: Context, config: BarotraumaPluginConfig
             const registration = await ensureRegistered(modDir, CONTENT_TAGS.pluginInfo, 'PluginInfo.xml')
             filelistAdded = registration.added
           }
-          warnings.push('已生成原版 1.15.30+ IBarotraumaPlugin 骨架：请用 .NET 8 SDK（dotnet build -c Release）编译 PluginSrc 下的 WindowsClient.csproj 与 WindowsServer.csproj 生成 DLL。')
+          warnings.push('已生成原版 1.15.30+ IBarotraumaPlugin 骨架（含 GameVersion/Company/Version 元数据）：请用 .NET 8 SDK（dotnet build -c Release）编译 WindowsClient.csproj 与 WindowsServer.csproj 生成 DLL。')
         } else {
           warnings.push('dryRun=true：未写盘。')
         }

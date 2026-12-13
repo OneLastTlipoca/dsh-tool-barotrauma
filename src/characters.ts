@@ -9,8 +9,6 @@
  * @module dsh-tool-barotrauma/characters
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import type { BarotraumaPluginConfig } from './config.js'
 import { appendLanguageEntries, ensureRegistered, findLanguageFile, readFilelist } from './pack-io.js'
 import { CONTENT_TAGS, characterNameKey } from './xml.js'
@@ -26,6 +24,8 @@ import {
   requireString,
   resolveInside,
   writeFileEnsured,
+  defineTool,
+  type PluginContext,
 } from './util.js'
 
 /** 解析 `tag:state:priority` 形式的目标优先级。 */
@@ -111,7 +111,7 @@ ${targets}
 }
 
 /** 注册角色生成工具。 */
-export function registerCharacterTools(ctx: Context, _config: BarotraumaPluginConfig): void {
+export function registerCharacterTools(ctx: PluginContext, _config: BarotraumaPluginConfig): void {
   registerTool(ctx, defineTool({
     name: 'barotrauma_gen_character',
     description:

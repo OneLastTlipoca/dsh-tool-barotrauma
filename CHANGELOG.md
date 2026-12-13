@@ -4,6 +4,31 @@
 
 ---
 
+## [0.7.0] — 2026-12-13
+
+全面升级为主流 Agent Harness 通用包（零第三方运行时依赖），并落地 Barotrauma **v1.15.38.1** 自定义 `ItemComponent` 扩展 Mod 实战中暴露的全部 P0~P3 修复：
+
+### 重大新增：主流 Harness 通用化
+
+- **彻底剥离 `@deepseek-ai/*` 运行时依赖**：内置轻量结构兼容类型与 `defineTool`，编译后的 `lib/` 与 `bin/barotrauma-mcp.mjs` 实现 0 第三方运行时依赖，`tsconfig.json` 移除本机硬编码路径，clone 后直接 `npm install && npm run verify` 即可构建。
+- **官方标准 MCP Stdio CLI (`bin/barotrauma-mcp.mjs`)**：在 `package.json` 暴露 `dsh-tool-barotrauma` 与 `barotrauma-mcp` 两个 CLI 命令，支持 `npx -y dsh-tool-barotrauma` 一键接入 **Claude Code / Codex CLI / Cursor / Windsurf / Cline / Gemini CLI / VS Code**，并保留 DSH 原生 Cordis 插件 100% 兼容（`peerDependenciesMeta` 标为 `optional`）。
+- **多端插件与开放技能资产**：随包附带 `.claude-plugin/plugin.json`、`.mcp.json`、`antigravity/plugin.json`、统一 `rules/AGENTS.md`、`skills/barotrauma-modding/SKILL.md` 及跨端安装同步脚本 `scripts/install-harness.mjs`。
+
+### 修复（1.15.38.1 原生组件实战实证）
+
+- **[P0] 修复 `src/scripts.ts` 原生插件工程生成损坏**：修复模板字符串单反斜杠被吞导致的 `.props`/`.projitems` 路径错误（统一改用 MSBuild 正斜杠）；注入 `1.15.30+` 强制校验的程序集元数据（`Version` / `AssemblyVersion` / `Company` / `Authors` / `<AssemblyMetadata Include="GameVersion" />`），彻底消除 `MissingMetadata` 拒载。
+- **[P0] 修复 `PluginServiceProvider.GetService<T>()` 过早调用**：由 `static readonly` 字段初始化移至 `Init()` 内获取并在 `Dispose()` 置空，避免在 `Activator.CreateInstance` 阶段触发 Transient Service 异常。
+- **[P0] 修复 `barotrauma_translate` 三处严重缺陷**：
+  1. 查重集合改为仅取当前目标语言文件（解决写入第二门语言时全部误跳过）；
+  2. 新建语言文件改按原版规范命名（如 `English.xml`、`SimplifiedChinese.xml`）；
+  3. 自动清洗部分 MCP 宿主给含 `.` 动态对象键附加的首尾引号并严格校验 XML 标签名，补全结构化 `entries: [{ key, text }]` Schema。
+- **[P1] 增强 `barotrauma_gen_csharp`**：补齐 `<EnableDefaultCompileItems>false</EnableDefaultCompileItems>` 与 `<CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>`；新增 `referenceMode="local"` 本地离线引用（含 `1.15.38.1` 必需的 `XNATypes.dll` 与 `Lidgren.NetStandard.dll`）、`platforms` 按平台生成 `PluginInfo.xml`、以及 `template="item_component"` 自定义 `ItemComponent` + `IItemComponentRegistrar` 扩展脚手架。
+- **[P1] 增强 `barotrauma_validate` 与 `src/pack-io.ts`**：修复 `checkXmlStructure` 漏检标签间隙非法 `<`；扫描 XML 自动跳过 `bin`/`obj`/`node_modules`；新增原生插件 DLL 元数据静态检查（`PLUGIN_METADATA_MISSING`）、自定义组件误放 `CSharp/` 告警（`CUSTOM_COMPONENT_NEEDS_VANILLA_PLUGIN`）及武器 `<Crosshair>` 缺少 `drawhudwhenequipped="true"` 提示。
+- **[P2] 增强 `barotrauma_detect_env` 与 `barotrauma_gen_item`**：已装 Mod 清单支持识别 1.15.30+ `PluginInfo.xml`（区分 `Native C#` 与 `LuaCs C#`）；耐久弹匣模板改用 `<Conditional condition="gt 0.1" />` 两段式精确扣发防溢发。
+- **[P3] 新增零依赖回归测试套件**（`tests/regression.test.mjs`），清理 `功能说明.md` 过时描述与重复段落。
+
+---
+
 ## [0.6.1] — 2026-12-02
 
 全面对齐《潜渊症》**v1.15.34.1（DLC Companion Update + Home & Harbor Expansion）** 官方源码（`FakeFishGames/Barotrauma@96009ea`）与新版 `BaroModDoc`：

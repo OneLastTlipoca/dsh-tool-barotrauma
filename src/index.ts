@@ -16,7 +16,7 @@
  * @module dsh-tool-barotrauma
  */
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { PluginContext } from './util.js'
 import { normalizeConfig, type BarotraumaPluginConfig } from './config.js'
 import { registerEnvTools } from './env.js'
 import { registerModTools } from './mod.js'
@@ -37,8 +37,8 @@ export const name = 'dsh-tool-barotrauma'
 /** 依赖的 Host 服务：只依赖 tools。 */
 export const inject = ['tools'] as const
 
-/** Cordis 插件入口。 */
-export function apply(ctx: Context, rawConfig?: unknown): void {
+/** Cordis / 通用插件入口。 */
+export function apply(ctx: PluginContext, rawConfig?: unknown): void {
   const config: BarotraumaPluginConfig = normalizeConfig(rawConfig)
   registerEnvTools(ctx, config)
   registerModTools(ctx, config)
@@ -77,3 +77,4 @@ export const TOOL_NAMES: readonly string[] = [
 ]
 
 export type { BarotraumaPluginConfig }
+export type { PluginContext, ToolDefinition, ToolExecutionContext, ToolOutputBlock } from './util.js'

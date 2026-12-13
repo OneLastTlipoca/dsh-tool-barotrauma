@@ -1,8 +1,51 @@
 # dsh-tool-barotrauma
 
-DeepSeek Harness 插件：**潜渊症（Barotrauma）mod 制作工具集**。
+**潜渊症（Barotrauma 1.15.38.1+）全流程 Mod 制作工具集（Universal Agent Harness Package）**。
 
-装进 DSH profile 后，模型直接获得一组 `barotrauma_*` 工具，覆盖从「探测游戏环境」到「打包上传创意工坊」的完整 mod 制作链路。零外部 MCP 服务依赖，零第三方 npm 运行时依赖。
+一份零第三方运行时依赖的包，同时支持 **DeepSeek Harness（DSH 原生插件）** 与所有支持 **MCP Stdio 协议** 的主流 Agent Harness（**Antigravity、Claude Code、Codex CLI、Cursor、Windsurf、Cline、Gemini CLI、VS Code**）。暴露 18 个 `barotrauma_*` 工具，覆盖从「探测游戏环境」到「编译原生 `.NET 8` `IBarotraumaPlugin`、本地化、校验、打包上传创意工坊」的完整链路。
+
+---
+
+## 零、快速接入主流 Harness
+
+### 1. 任意支持 MCP 的 Harness（Claude Code / Cursor / Codex / Windsurf / Cline / Gemini CLI）
+
+在对应客户端的 MCP 配置中加入：
+
+```json
+{
+  "mcpServers": {
+    "baro": {
+      "command": "npx",
+      "args": ["-y", "dsh-tool-barotrauma"]
+    }
+  }
+}
+```
+
+- **Claude Code**：支持通过上述 `.mcp.json` 或仓库内置的 `.claude-plugin/plugin.json` + `skills/barotrauma-modding/SKILL.md` 直接接入。
+- **Codex CLI**（`~/.codex/config.toml`）：
+  ```toml
+  [mcp_servers.baro]
+  command = "npx"
+  args = ["-y", "dsh-tool-barotrauma"]
+  ```
+- 可选环境变量：`BAROTRAUMA_GAME_DIR`、`BAROTRAUMA_LOCAL_MODS_DIR`、`BAROTRAUMA_OUTPUT_ROOT`、`BAROTRAUMA_IMAGE_MODEL`。
+
+### 2. DeepSeek Harness（DSH 原生插件）
+
+```sh
+dsh plugin --profile <profile> add dsh-tool-barotrauma
+```
+
+### 3. Antigravity 原生插件（含 Skill 与 Rules）
+
+克隆并构建后运行一键安装脚本，即可同步到本机 `~/.gemini/config/plugins/barotrauma-modder`（以及 DSH profile）：
+
+```sh
+npm install && npm run verify
+node scripts/install-harness.mjs --target antigravity,dsh
+```
 
 ---
 
@@ -100,15 +143,11 @@ DeepSeek Harness 插件：**潜渊症（Barotrauma）mod 制作工具集**。
 ## 五、构建与测试
 
 ```powershell
-$node="C:\Users\OtobeSpica\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
-pnpm install
-& $node ".\node_modules\typescript\bin\tsc" -p tsconfig.json
-& $node tools\test-e2e.mjs
+npm install
+npm run verify      # tsc 类型检查 + 编译 src/ -> lib/ + 运行回归测试
 ```
 
-> `tsconfig.json` 的 `paths` 把 `@deepseek-ai/cordis` 与 `@deepseek-ai/dsh-tools` 指向 DSH profile 的
-> `node_modules`，保证**编译期类型与运行期实际加载的版本一致**。这两个包是 DSH 私有 rc 包，
-> 不要写进 `dependencies`。
+> 自 `v0.7.0` 起已彻底剥离 `@deepseek-ai/*` 运行时依赖，任何环境克隆仓库后仅需 Node.js >= 20.18.1 即可独立编译与测试。
 
 ## 六、插件配置
 

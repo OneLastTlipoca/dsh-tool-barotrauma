@@ -25,8 +25,7 @@
  * @module dsh-tool-barotrauma/validate
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
+import { readFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { BarotraumaPluginConfig } from './config.js'
 import { listModXmlFiles, readFilelist } from './pack-io.js'
@@ -49,11 +48,13 @@ import {
   asString,
   BarotraumaError,
   collectAssetReferences,
+  defineTool,
   listDirs,
   pathExists,
   readTextSafe,
   registerTool,
   writeFileEnsured,
+  type PluginContext,
 } from './util.js'
 
 type Severity = 'blocker' | 'major' | 'minor'
@@ -253,7 +254,25 @@ function checkXmlStructure(raw: string, file: string): Issue[] {
   const tagPattern = /<(\/?)([A-Za-z_][\w.:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g
   let match = tagPattern.exec(stripped)
   let consumed = 0
+  let gapUnparsedReported = false
   while (match !== null) {
+    if (!gapUnparsedReported) {
+      const gap = stripped
+        .slice(consumed, match.index)
+        .replace(/<\?[\s\S]*?\?>/g, '')
+        .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+        .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '')
+      if (gap.includes('<')) {
+        const snippet = gap.slice(gap.indexOf('<'), gap.indexOf('<') + 48).replace(/\s+/g, ' ').trim()
+        issues.push({
+          severity: 'blocker',
+          code: 'XML_UNPARSED',
+          message: `标签间隙存在无法解析的非法 \`<\`（例如 "${snippet}"），请检查是否出现带引号或非法字符的标签名`,
+          file,
+        })
+        gapUnparsedReported = true
+      }
+    }
     consumed = tagPattern.lastIndex
     const closing = match[1] === '/'
     const tagName = match[2]
@@ -586,7 +605,7 @@ function checkLanguageStructure(raw: string, file: string): Issue[] {
 }
 
 /** 注册校验工具。 */
-export function registerValidateTools(ctx: Context, config: BarotraumaPluginConfig): void {
+export function registerValidateTools(ctx: PluginContext, config: BarotraumaPluginConfig): void {
   registerTool(ctx, defineTool({
     name: 'barotrauma_validate',
     description:
@@ -927,10 +946,8 @@ export function registerValidateTools(ctx: Context, config: BarotraumaPluginConf
             continue
           }
           const relative = asset.replace(/^%ModDir%\//i, '')
-          if (!await pathExists(join(modDir, relative))) {
-            // 兄弟 mod：真实 mod 之间存在**跨 mod 资源引用**
-            // （实测 ACA_NonHumanRaces_Extend 的 `<huskappendage path="%ModDir%/Afflictions/Raptor*.xml">`
-            //   指向的是隔壁 ACAWeaponsExpand 的文件）。这种情况单独标注，不当作错误。
+          const absAsset = join(modDir, relative)
+          if (!await pathExists(absAsset)) {
             let crossMod = ''
             for (const sibling of siblingMods) {
               if (await pathExists(join(sibling, relative))) {
@@ -960,16 +977,29 @@ export function registerValidateTools(ctx: Context, config: BarotraumaPluginConf
                 file,
               })
             }
+          } else if (/plugininfo\.xml$/i.test(normalized) && /\.dll$/i.test(relative)) {
+            // 1.15.30+ 原生插件 DLL 元数据静态检查（缺失 GameVersion / AssemblyCompany 会导致 MissingMetadata 拒载）
+            try {
+              const dllBuf = await readFile(absAsset)
+              const latin1 = dllBuf.toString('latin1')
+              const missingMeta: string[] = []
+              if (!latin1.includes('GameVersion')) missingMeta.push('GameVersion')
+              if (!latin1.includes('AssemblyCompanyAttribute')) missingMeta.push('Company/Authors')
+              if (missingMeta.length > 0) {
+                issues.push({
+                  severity: 'blocker',
+                  code: 'PLUGIN_METADATA_MISSING',
+                  message: `原生插件程序集 ${relative} 缺少 1.15.30+ 强制元数据：${missingMeta.join(', ')}（游戏将报 MissingMetadata 拒绝加载，请在 .props 中补充 <Company> 与 <AssemblyMetadata Include="GameVersion" Value="..." />）`,
+                  file,
+                })
+              }
+            } catch {
+              // 忽略偶发读锁
+            }
           }
         }
 
-        // 弹药配套。注意 `<RequiredItem>`（单数）与 `<RequiredItems>`（复数）**都是合法别名**
-        // （官方 Item 页；本机 ACAWeaponsExpand/Items/Heavy_Weapons.xml 用的是单数）。
-        // 早先只写复数，导致该检查对单数写法**永不触发**。
-        //
-        // 还必须要求**确实有 `<RangedWeapon>`**：`<RequiredItems type="Contained">` 有两种语义 ——
-        // 武器的弹药，和**工具需要的燃料**（原版 weldingtool 就把它写在 `<RepairTool>` 里，
-        // 那种情况本来就不需要 `<ItemContainer>`）。不区分会把焊接工具类物品全部误报。
+        // 弹药配套与武器 HUD 提示
         if (
           /<RangedWeapon\b/i.test(effective) &&
           /<RequiredItems?\b[^>]*\btype\s*=\s*"Contained"/i.test(effective) &&
@@ -981,6 +1011,38 @@ export function registerValidateTools(ctx: Context, config: BarotraumaPluginConf
             message: '有 <RequiredItem(s) type="Contained"> 但没有 <ItemContainer> —— 武器装不进弹药，开不了火',
             file,
           })
+        }
+
+        if (
+          /<(?:[A-Za-z_]*RangedWeapon)\b[^>]*>/i.test(effective) &&
+          /<Crosshair\b/i.test(effective) &&
+          !/\bdrawhudwhenequipped\s*=\s*"true"/i.test(effective)
+        ) {
+          issues.push({
+            severity: 'minor',
+            code: 'RANGED_WEAPON_HUD_DISABLED',
+            message: '武器定义了 <Crosshair>，但未在组件属性中声明 drawhudwhenequipped="true"，瞄准时可能不会绘制准星/自定义 HUD',
+            file,
+          })
+        }
+
+        // 检测自定义 ItemComponent 误放 LuaCs CSharp/ 目录（1.15.30+ 自定义组件必须用原生 IBarotraumaPlugin）
+        if (
+          !hasPluginInfo &&
+          await pathExists(join(modDir, 'CSharp')) &&
+          /<Items[\s>]/i.test(effective) &&
+          /<([A-Z][A-Za-z0-9]*(?:RangedWeapon|Projectile|ItemComponent|Weapon|Turret|Engine|Reactor))\b/.test(effective)
+        ) {
+          const customMatch = /<([A-Z][A-Za-z0-9]*(?:RangedWeapon|Projectile|ItemComponent|Weapon|Turret|Engine|Reactor))\b/.exec(effective)
+          const compTag = customMatch?.[1] ?? ''
+          if (compTag !== '' && !COMPONENT_NAMES_LOWER.has(compTag.toLowerCase())) {
+            issues.push({
+              severity: 'major',
+              code: 'CUSTOM_COMPONENT_NEEDS_VANILLA_PLUGIN',
+              message: `检测到自定义组件 <${compTag}>，但当前只有旧 LuaCs CSharp/ 目录而无 PluginInfo.xml —— Barotrauma 1.15.30+ 仅从原生 IBarotraumaPlugin 注册自定义 ItemComponent（需使用 barotrauma_gen_csharp(style="vanilla", template="item_component")）`,
+              file,
+            })
+          }
         }
       }
 

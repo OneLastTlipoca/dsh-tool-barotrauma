@@ -1,0 +1,11 @@
+{
+  "name": "barotrauma-modder",
+  "displayName": "Barotrauma Modder",
+  "version": "0.7.0",
+  "description": "潜渊症（Barotrauma 1.15.38.1+）Mod 全流程制作工具集（基于 dsh-tool-barotrauma 0.7.0，零外部运行时依赖）：环境探测、内容包骨架与依赖声明、物品/扩展(ItemExtensions)/状态/角色/事件 XML、原生 IBarotraumaPlugin 与自定义 ItemComponent 扩展脚手架、本地化、校验、中英词表转换、打包与工坊发布清单。",
+  "suggestedPrompts": [
+    "探测我本机的潜渊症游戏环境和已装 Mod",
+    "创建一个新的潜渊症武器扩展 Mod，带自定义 ItemComponent 原生插件和简体中文描述",
+    "校验我指定目录下的潜渊症 Mod 并打包成可分发的 zip"
+  ]
+}

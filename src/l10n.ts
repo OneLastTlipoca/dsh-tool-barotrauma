@@ -15,8 +15,6 @@
  * @module dsh-tool-barotrauma/l10n
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BarotraumaPluginConfig } from './config.js'
@@ -34,12 +32,15 @@ import {
   asRecord,
   asString,
   BarotraumaError,
+  defineTool,
   ensureDir,
   pathExists,
   readTextSafe,
   registerTool,
   resolveInside,
+  sanitizeXmlKey,
   writeFileEnsured,
+  type PluginContext,
 } from './util.js'
 
 /** 一条待翻译条目。 */
@@ -234,7 +235,7 @@ async function readLanguageFiles(modDir: string): Promise<Array<{ file: string; 
 }
 
 /** 注册本地化工具。 */
-export function registerL10nTools(ctx: Context, _config: BarotraumaPluginConfig): void {
+export function registerL10nTools(ctx: PluginContext, _config: BarotraumaPluginConfig): void {
   // ── barotrauma_scan_l10n ─────────────────────────────────────────────────
   registerTool(ctx, defineTool({
     name: 'barotrauma_scan_l10n',
@@ -373,14 +374,25 @@ export function registerL10nTools(ctx: Context, _config: BarotraumaPluginConfig)
     name: 'barotrauma_translate',
     description:
       '把**调用方提供的译文**写进潜渊症语言文件（<infotexts> 格式）。' +
-      'translations 传 { "entityname.X": "显示名" } 这样的键值对；也支持 entries 传 [{key,text}]。' +
-      '不传译文时只返回待翻译清单，**不会自动编造译文**。语言文件不存在会自动创建并登记进 filelist。' +
-      '已有键不会被覆盖，保护你已有的翻译。',
+      '推荐用 entries 传 [{key, text}]（避免部分 MCP 宿主序列化含点号的对象键时产生额外引号）；也兼容 translations 传 { "entityname.X": "显示名" }。' +
+      '不传译文时只返回待翻译清单，**不会自动编造译文**。语言文件不存在会自动按原版命名（如 SimplifiedChinese.xml / English.xml）创建并登记进 filelist。' +
+      '同语言文件中已有键不会被覆盖，保护已有翻译。',
     parameters: {
       modDir: { type: 'string', required: true, description: 'mod 根目录。' },
       locale: { type: 'string', description: '目标语言，如 zh-cn / en / ru / ko，默认 zh-cn。' },
-      translations: { type: 'object', additionalProperties: true, description: '译文键值对：{ "entityname.PlasmaRifle": "等离子步枪" }。' },
-      entries: { type: 'array', items: { type: 'object', additionalProperties: true, properties: {} }, description: '译文列表：[{key, text}]，与 translations 等价。' },
+      entries: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            key: { type: 'string', required: true, description: '本地化键名，如 entityname.PlasmaRifle。' },
+            text: { type: 'string', required: true, description: '译文内容。' },
+          },
+        },
+        description: '【推荐】结构化译文列表：[{key, text}]。',
+      },
+      translations: { type: 'object', additionalProperties: true, description: '译文键值对：{ "entityname.PlasmaRifle": "等离子步枪" }（与 entries 等价）。' },
       createIfMissing: { type: 'boolean', description: '语言文件不存在时是否创建，默认 true。' },
       dryRun: { type: 'boolean', description: '只统计不写盘，默认 false。' },
     },
@@ -435,12 +447,15 @@ export function registerL10nTools(ctx: Context, _config: BarotraumaPluginConfig)
       }
 
       const warnings: string[] = []
-      // 收集译文
+      // 收集译文（自动剥离部分宿主附加的首尾引号并严格校验 XML 键名合法性）
       const translations: Array<{ key: string; text: string }> = []
+      let strippedQuoteCount = 0
       const push = (key: unknown, text: unknown): void => {
-        const k = asString(key).trim()
-        const t = asString(text)
-        if (k !== '' ) translations.push({ key: k, text: t })
+        const raw = asString(key).trim()
+        if (raw === '') return
+        const sanitized = sanitizeXmlKey(raw)
+        if (sanitized.strippedQuotes) strippedQuoteCount += 1
+        translations.push({ key: sanitized.key, text: asString(text) })
       }
       const map = asRecord(args.translations)
       for (const [key, value] of Object.entries(map)) push(key, value)
@@ -448,22 +463,26 @@ export function registerL10nTools(ctx: Context, _config: BarotraumaPluginConfig)
         const record = asRecord(raw)
         push(record['key'], record['text'])
       }
+      if (strippedQuoteCount > 0) {
+        warnings.push(`检测到 ${strippedQuoteCount} 个带首尾引号的键名，已自动剥离引号；建议改用 entries: [{ key, text }] 传参。`)
+      }
 
       const { entries } = await scanEntries(modDir)
       const languages = await readLanguageFiles(modDir)
       const sameLocale = languages.find((item) => item.locale.toLowerCase() === language.language.toLowerCase())
 
-      // 目标语言文件：优先已有的同语言文件，否则按惯例建一个
+      // 目标语言文件：优先已有的同语言文件，否则按原版惯例命名（English.xml / SimplifiedChinese.xml 等）
       let languageFile = sameLocale?.file ?? ''
       let created = false
       const dryRun = asBoolean(args.dryRun, false)
       let filelistAdded = false
 
-      if (languageFile === '' ) {
+      if (languageFile === '') {
         if (!asBoolean(args.createIfMissing, true)) {
           throw new BarotraumaError('NO_LANGUAGE_FILE', `mod 里没有 ${language.language} 语言文件，且 createIfMissing=false。`)
         }
-        languageFile = `Localization/${localeKey === 'zh-cn' ? 'SimplifiedChinese' : localeKey}.xml`
+        const canonicalFileName = language.language.replace(/\s+/g, '')
+        languageFile = `Localization/${canonicalFileName}.xml`
       }
 
       const target = resolveInside(modDir, languageFile)
@@ -486,9 +505,10 @@ export function registerL10nTools(ctx: Context, _config: BarotraumaPluginConfig)
         warnings.push(`语言文件 ${languageFile} 原不存在，已按惯例创建${dryRun ? '（dry-run 未写盘）' : ''}。`)
       }
 
-      // 已存在的键（任意语言文件里的键都算已翻译过）；统一小写比较
-      const existingKeys = new Set<string>()
-      for (const item of languages) for (const key of item.keys) existingKeys.add(key.toLowerCase())
+      // 仅以「当前目标语言文件」已有的键集合判重，避免跨语言查重导致无法写入第二门语言
+      const existingKeys = new Set<string>(
+        sameLocale ? [...sameLocale.keys].map((key) => key.toLowerCase()) : [],
+      )
 
       const toWrite: Array<{ key: string; text: string }> = []
       const skipped: string[] = []

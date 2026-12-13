@@ -10,14 +10,12 @@
  * @module dsh-tool-barotrauma/reference
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import type { BarotraumaPluginConfig } from './config.js'
 import { COMPONENT_NAMES, COMPONENTS } from './components.js'
-import { asBoolean, asString, registerTool } from './util.js'
+import { asBoolean, asString, defineTool, registerTool, type PluginContext } from './util.js'
 
 /** 注册参考查询工具。 */
-export function registerReferenceTools(ctx: Context, _config: BarotraumaPluginConfig): void {
+export function registerReferenceTools(ctx: PluginContext, _config: BarotraumaPluginConfig): void {
   registerTool(ctx, defineTool({
     name: 'barotrauma_describe_component',
     description:

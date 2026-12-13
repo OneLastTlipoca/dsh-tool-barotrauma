@@ -10,8 +10,6 @@
  * @module dsh-tool-barotrauma/icon
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import type { BarotraumaPluginConfig } from './config.js'
 import {
   asBoolean,
@@ -22,6 +20,8 @@ import {
   formatBytes,
   registerTool,
   resolveInside,
+  defineTool,
+  type PluginContext,
 } from './util.js'
 
 /** Pollinations 生图端点。 */
@@ -40,7 +40,7 @@ function buildUrl(prompt: string, width: number, height: number, model: string, 
 }
 
 /** 注册图标生成工具。 */
-export function registerIconTools(ctx: Context, config: BarotraumaPluginConfig): void {
+export function registerIconTools(ctx: PluginContext, config: BarotraumaPluginConfig): void {
   registerTool(ctx, defineTool({
     name: 'barotrauma_gen_icon',
     description:

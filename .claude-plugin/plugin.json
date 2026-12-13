@@ -1,0 +1,11 @@
+{
+  "name": "barotrauma-modder",
+  "description": "Barotrauma (1.15.38.1+) full-lifecycle modding toolkit: 18 barotrauma_* MCP tools, native IBarotraumaPlugin (.NET 8) scaffolding, XML validation, localization, and Workshop packing.",
+  "version": "0.7.0",
+  "author": {
+    "name": "OneLastTlipoca"
+  },
+  "repository": "https://github.com/OneLastTlipoca/dsh-tool-barotrauma",
+  "license": "MIT",
+  "keywords": ["barotrauma", "modding", "mcp", "xml", "dotnet", "workshop"]
+}

@@ -1,10 +1,14 @@
 {
   "name": "dsh-tool-barotrauma",
-  "version": "0.6.1",
-  "description": "DeepSeek Harness 潜渊症（Barotrauma）mod 制作工具集：内容包骨架、物品/武器/角色/事件 XML 生成、Lua 与 C# 内存脚本脚手架、本地化、校验与创意工坊打包发布。零外部 MCP 依赖。",
+  "version": "0.7.0",
+  "description": "潜渊症（Barotrauma 1.15.38.1+）全流程 Mod 制作工具集（兼容 DSH / Antigravity / Claude Code / Codex / Cursor / 通用 MCP）：内容包骨架、物品/ItemExtensions/角色/事件 XML、原生 IBarotraumaPlugin 与自定义 ItemComponent 扩展脚手架、本地化、校验与工坊打包。零第三方运行时依赖。",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "bin": {
+    "dsh-tool-barotrauma": "./bin/barotrauma-mcp.mjs",
+    "barotrauma-mcp": "./bin/barotrauma-mcp.mjs"
+  },
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
@@ -14,12 +18,20 @@
   },
   "files": [
     "lib",
+    "bin",
     "src",
+    "skills",
+    "rules",
+    ".claude-plugin",
+    ".mcp.json",
+    "antigravity",
+    "scripts",
     "tools",
     "cordis.patch.yml",
     "install.ps1",
     "README.md",
     "INSTALL.md",
+    "CHANGELOG.md",
     "功能说明.md",
     "LICENSE"
   ],
@@ -29,12 +41,18 @@
     }
   },
   "keywords": [
+    "barotrauma",
+    "mcp",
+    "mcp-server",
+    "antigravity",
+    "claude-code",
+    "codex",
+    "cursor",
     "deepseek-harness",
     "dsh",
     "cordis",
     "plugin",
     "tool",
-    "barotrauma",
     "luacs",
     "modding",
     "content-package",
@@ -56,11 +74,21 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "verify": "npm run typecheck && npm run build"
+    "test": "node --test tests/regression.test.mjs",
+    "verify": "npm run typecheck && npm run build && npm test",
+    "sync:local": "node scripts/install-harness.mjs --target dsh,antigravity"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.0 <5.0.0",
     "@deepseek-ai/dsh-tools": ">=0.1.0-rc.5 <0.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

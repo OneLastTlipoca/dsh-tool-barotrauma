@@ -15,6 +15,7 @@ import {
   asString,
   pathExists,
   readTextSafe,
+  sanitizeXmlKey,
   writeFileEnsured,
 } from './util.js'
 import { XML_HEADER, type FilelistDependency, type FilelistEntry } from './xml.js'
@@ -266,8 +267,9 @@ export async function appendLanguageEntries(
   }
   const additions: string[] = []
   for (const entry of entries) {
-    const key = entry.key.trim()
-    if (key === '') continue
+    const rawKey = entry.key.trim()
+    if (rawKey === '') continue
+    const { key } = sanitizeXmlKey(rawKey)
     // 键已存在就跳过（不覆盖译者已有的工作）
     const marker = `<${key}>`
     if (existing.toLowerCase().includes(marker.toLowerCase())) continue
@@ -284,7 +286,10 @@ function escapeText(input: string): string {
   return input.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-/** 列出 mod 目录下所有 `.xml` 文件（相对 mod 根，正斜杠）。 */
+/** 扫描 mod XML 时应跳过的编译中间产物与依赖目录（小写比较）。 */
+const IGNORED_XML_DIRS = new Set(['bin', 'obj', 'node_modules', '.git', '.vs'])
+
+/** 列出 mod 目录下所有 `.xml` 文件（相对 mod 根，正斜杠），自动跳过编译输出目录。 */
 export async function listModXmlFiles(modDir: string, maxDepth = 4): Promise<string[]> {
   const { readdir } = await import('node:fs/promises')
   const result: string[] = []
@@ -299,7 +304,7 @@ export async function listModXmlFiles(modDir: string, maxDepth = 4): Promise<str
     for (const dirent of dirents) {
       const rel = prefix === '' ? dirent.name : `${prefix}/${dirent.name}`
       if (dirent.isDirectory()) {
-        if (dirent.name.startsWith('.')) continue
+        if (dirent.name.startsWith('.') || IGNORED_XML_DIRS.has(dirent.name.toLowerCase())) continue
         await walk(join(dir, dirent.name), rel, depth + 1)
       } else if (dirent.isFile() && dirent.name.toLowerCase().endsWith('.xml')) {
         result.push(rel)

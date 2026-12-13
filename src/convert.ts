@@ -18,8 +18,6 @@
  * @module dsh-tool-barotrauma/convert
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { stat } from 'node:fs/promises'
 import type { BarotraumaPluginConfig } from './config.js'
@@ -46,6 +44,8 @@ import {
   registerTool,
   resolveInside,
   writeFileEnsured,
+  defineTool,
+  type PluginContext,
 } from './util.js'
 
 type Direction = 'en-to-zh' | 'zh-to-en'
@@ -206,7 +206,7 @@ function defaultSuffix(direction: Direction): string {
 }
 
 /** 注册名称互转工具。 */
-export function registerConvertTools(ctx: Context, _config: BarotraumaPluginConfig): void {
+export function registerConvertTools(ctx: PluginContext, _config: BarotraumaPluginConfig): void {
   registerTool(ctx, defineTool({
     name: 'barotrauma_convert_names',
     description:

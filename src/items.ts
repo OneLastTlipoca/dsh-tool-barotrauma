@@ -11,8 +11,6 @@
  * @module dsh-tool-barotrauma/items
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import type { BarotraumaPluginConfig } from './config.js'
 import {
   appendLanguageEntries,
@@ -41,6 +39,8 @@ import {
   registerTool,
   requireString,
   resolveInside,
+  defineTool,
+  type PluginContext,
 } from './util.js'
 
 /** 支持的物品种类。 */
@@ -166,7 +166,8 @@ function ammoXml(i: {
   storeMultiplier: number
   minAvailable: number
 }): string {
-  // condition 递减：弹匣耐久 100，每发扣 100/shots
+  // 精确扣发：初始 SpawnWithId 自带第 1 发，每次发射扣 100/shots；
+  // 扣后 condition 仍 > 0.1 才补下一发，最后一发归零不再多补 1 颗子弹。
   const perShot = (100 / Math.max(1, i.shotsPerMagazine)).toFixed(3)
   return `<Item name="" identifier="${i.identifier}" category="Weapon" scale="${i.scale}"
       maxstacksize="${i.maxStackSize}" maxstacksizecharacterinventory="2"
@@ -178,7 +179,9 @@ ${spriteLine(i.sprite)}
                  ShowConditionInContainedStateIndicator="true" SpawnWithId="${i.roundIdentifier}"
                  removecontaineditemsondeconstruct="true" containedstateindicatorstyle="bullet">
     <Containable items="${i.roundTag}" />
-    <StatusEffect type="OnUse" target="This" condition="-${perShot}" disabledeltatime="true">
+    <StatusEffect type="OnUse" target="This" condition="-${perShot}" disabledeltatime="true" />
+    <StatusEffect type="OnUse" target="This" disabledeltatime="true">
+      <Conditional condition="gt 0.1" />
       <SpawnItem identifiers="${i.roundIdentifier}" spawnposition="ThisInventory" />
     </StatusEffect>
   </ItemContainer>
@@ -434,7 +437,7 @@ async function resolveItemFile(modDir: string, explicit: string): Promise<string
 // ── 工具注册 ─────────────────────────────────────────────────────────────────
 
 /** 注册物品与状态效果工具。 */
-export function registerItemTools(ctx: Context, config: BarotraumaPluginConfig): void {
+export function registerItemTools(ctx: PluginContext, config: BarotraumaPluginConfig): void {
   // ── barotrauma_gen_item ───────────────────────────────────────────────────
   registerTool(ctx, defineTool({
     name: 'barotrauma_gen_item',

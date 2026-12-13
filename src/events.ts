@@ -10,8 +10,6 @@
  * @module dsh-tool-barotrauma/events
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import type { BarotraumaPluginConfig } from './config.js'
 import {
   appendIntoContainer,
@@ -31,10 +29,12 @@ import {
   registerTool,
   requireString,
   resolveInside,
+  defineTool,
+  type PluginContext,
 } from './util.js'
 
 /** 注册事件生成工具。 */
-export function registerEventTools(ctx: Context, _config: BarotraumaPluginConfig): void {
+export function registerEventTools(ctx: PluginContext, _config: BarotraumaPluginConfig): void {
   registerTool(ctx, defineTool({
     name: 'barotrauma_gen_event',
     description:

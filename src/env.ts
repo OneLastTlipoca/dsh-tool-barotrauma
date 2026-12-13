@@ -13,19 +13,19 @@
  * @module dsh-tool-barotrauma/env
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, join, resolve } from 'node:path'
 import type { BarotraumaPluginConfig } from './config.js'
 import {
   asString,
+  defineTool,
   listDirs,
   listFiles,
   pathExists,
   readTextSafe,
   registerTool,
+  type PluginContext,
 } from './util.js'
 
 const execFileAsync = promisify(execFile)
@@ -175,6 +175,7 @@ interface InstalledMod {
   hasFilelist: boolean
   hasLua: boolean
   hasCSharp: boolean
+  hasPluginInfo: boolean
   hasModConfig: boolean
   hasPreview: boolean
   xmlFileCount: number
@@ -191,6 +192,7 @@ async function scanInstalledMods(localModsDir: string): Promise<InstalledMod[]> 
       hasFilelist: await pathExists(join(dir, 'filelist.xml')),
       hasLua: await pathExists(join(dir, 'Lua')),
       hasCSharp: await pathExists(join(dir, 'CSharp')),
+      hasPluginInfo: await pathExists(join(dir, 'PluginInfo.xml')),
       hasModConfig: await pathExists(join(dir, 'ModConfig.xml')),
       hasPreview: (await pathExists(join(dir, 'PreviewImage.png'))) || (await pathExists(join(dir, 'preview.png'))),
       xmlFileCount: await countXmlFiles(dir, { left: XML_WALK_LIMIT }),
@@ -338,7 +340,7 @@ async function detectEnv(explicitGameDir: string, explicitLocalMods: string): Pr
 // ── 工具注册 ─────────────────────────────────────────────────────────────────
 
 /** 注册环境探测工具。 */
-export function registerEnvTools(ctx: Context, config: BarotraumaPluginConfig): void {
+export function registerEnvTools(ctx: PluginContext, config: BarotraumaPluginConfig): void {
   registerTool(ctx, defineTool({
     name: 'barotrauma_detect_env',
     description:
@@ -379,6 +381,7 @@ export function registerEnvTools(ctx: Context, config: BarotraumaPluginConfig): 
                 hasFilelist: { type: 'boolean', required: true },
                 hasLua: { type: 'boolean', required: true },
                 hasCSharp: { type: 'boolean', required: true },
+                hasPluginInfo: { type: 'boolean', required: true },
                 hasModConfig: { type: 'boolean', required: true },
                 hasPreview: { type: 'boolean', required: true },
                 xmlFileCount: { type: 'integer', required: true },
@@ -402,10 +405,15 @@ export function registerEnvTools(ctx: Context, config: BarotraumaPluginConfig): 
         ]
         if (value.installedMods.length > 0) {
           const tagged = value.installedMods
-            .filter((mod) => mod.hasLua || mod.hasCSharp || mod.hasModConfig)
+            .filter((mod) => mod.hasLua || mod.hasCSharp || mod.hasPluginInfo || mod.hasModConfig)
             .slice(0, 12)
-            .map((mod) => `${mod.name}(${[mod.hasLua ? 'Lua' : '', mod.hasCSharp ? 'C#' : '', mod.hasModConfig ? 'ModConfig' : ''].filter(Boolean).join('+')})`)
-          if (tagged.length > 0) lines.push(`带脚本的：${tagged.join('、')}`)
+            .map((mod) => `${mod.name}(${[
+              mod.hasPluginInfo ? 'Native C#' : '',
+              mod.hasCSharp ? 'LuaCs C#' : '',
+              mod.hasLua ? 'Lua' : '',
+              mod.hasModConfig ? 'ModConfig' : '',
+            ].filter(Boolean).join('+')})`)
+          if (tagged.length > 0) lines.push(`带脚本/插件的：${tagged.join('、')}`)
         }
         if (value.issues.length > 0) lines.push('注意：', ...value.issues.map((issue) => `  - ${issue}`))
         return [{ type: 'text', text: lines.join('\n') }]

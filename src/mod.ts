@@ -9,8 +9,6 @@
  * @module dsh-tool-barotrauma/mod
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import { join } from 'node:path'
 import type { BarotraumaPluginConfig } from './config.js'
 import { requireOutputRoot } from './paths.js'
@@ -40,6 +38,8 @@ import {
   resolveInside,
   slugify,
   writeFileEnsured,
+  defineTool,
+  type PluginContext,
 } from './util.js'
 
 /** 骨架可选的内容模块。 */
@@ -346,7 +346,7 @@ async function writePlanned(
 }
 
 /** 注册规划与骨架工具。 */
-export function registerModTools(ctx: Context, config: BarotraumaPluginConfig): void {
+export function registerModTools(ctx: PluginContext, config: BarotraumaPluginConfig): void {
   // ── barotrauma_plan ────────────────────────────────────────────────────────
   registerTool(ctx, defineTool({
     name: 'barotrauma_plan',

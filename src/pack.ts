@@ -9,8 +9,6 @@
  * @module dsh-tool-barotrauma/pack
  */
 
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { Context } from '@deepseek-ai/cordis'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import type { BarotraumaPluginConfig } from './config.js'
@@ -27,6 +25,8 @@ import {
   registerTool,
   resolveInside,
   writeFileEnsured,
+  defineTool,
+  type PluginContext,
 } from './util.js'
 
 // ── 最小 ZIP 写入器（store 模式） ────────────────────────────────────────────
@@ -133,7 +133,7 @@ async function collectFiles(
 }
 
 /** 注册打包与发布工具。 */
-export function registerPackTools(ctx: Context, _config: BarotraumaPluginConfig): void {
+export function registerPackTools(ctx: PluginContext, _config: BarotraumaPluginConfig): void {
   // ── barotrauma_pack ──────────────────────────────────────────────────────
   registerTool(ctx, defineTool({
     name: 'barotrauma_pack',

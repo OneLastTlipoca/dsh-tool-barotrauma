@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "baro": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/barotrauma-mcp.mjs"]
+    }
+  }
+}
