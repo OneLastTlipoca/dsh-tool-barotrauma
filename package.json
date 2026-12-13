@@ -6,8 +6,8 @@
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "bin": {
-    "dsh-tool-barotrauma": "./bin/barotrauma-mcp.mjs",
-    "barotrauma-mcp": "./bin/barotrauma-mcp.mjs"
+    "dsh-tool-barotrauma": "bin/barotrauma-mcp.mjs",
+    "barotrauma-mcp": "bin/barotrauma-mcp.mjs"
   },
   "exports": {
     ".": {
